@@ -229,7 +229,7 @@ class TaskRunner:
                 ):
                     done = store.get_task(task_id)
                     if done:
-                        deliver_result(done)
+                        deliver_result(done, attachments=outcome.get("attachments") or [])
                     store.clear_flow_params(task_id)
         except Exception as e:
             logger.error(f"[Task] Flow task #{task_id} crashed: {e}", exc_info=True)
@@ -498,7 +498,7 @@ def _round_display(task: dict, prompt: str) -> str:
 # Results
 # ---------------------------------------------------------------------------
 
-def deliver_result(task: Optional[dict], reply=None) -> None:
+def deliver_result(task: Optional[dict], reply=None, attachments=None) -> None:
     """Hand a finished task's result back to where it came from. ``reply`` is
     the final run's reply when there is one, so a scheduled run can deliver
     its files and images the way the scheduler always has."""
@@ -506,10 +506,17 @@ def deliver_result(task: Optional[dict], reply=None) -> None:
         return
     result = task.get("result") or ""
     origin = task.get("origin") or {}
+    if attachments is None and task.get("source") == st.SOURCE_FLOW:
+        try:
+            run = st.get_task_store().get_flow_run(task["id"])
+            attachments = (run or {}).get("attachments") or []
+        except Exception:
+            attachments = []
     try:
         from agent.task.notify import can_quote_reply, done_text, notify_task_done
         from agent.task.origin import is_deliverable, send_text_to_origin
 
+        level = task.get("notify_level") or "all"
         if task.get("source") == st.SOURCE_SCHEDULE:
             # A follow-up asked for on the board is read there; the schedule's
             # receiver already got this firing's result.
@@ -517,7 +524,6 @@ def deliver_result(task: Optional[dict], reply=None) -> None:
                 _deliver_scheduled(task, result, reply)
         else:
             _remember_in_origin(task, result)
-            level = task.get("notify_level") or "all"
             if level == "all" and is_deliverable(origin):
                 if origin.get("channel_type") == "web":
                     # An open chat shows it live; the stored copy covers the rest.
@@ -525,8 +531,34 @@ def deliver_result(task: Optional[dict], reply=None) -> None:
                 else:
                     send_text_to_origin(origin, done_text(task, result, quote_hint=can_quote_reply(task)))
         notify_task_done(task, result)
+        if level == "all" and attachments and is_deliverable(origin):
+            _deliver_attachments(origin, attachments)
     except Exception as e:
         logger.warning(f"[Task] Delivering result of #{task.get('id')} failed: {e}")
+
+
+def _deliver_attachments(origin: dict, attachments) -> None:
+    if not attachments or origin.get("channel_type") in ("web", "task"):
+        return
+    from bridge.reply import Reply, ReplyType
+    from agent.task.origin import send_to_origin
+    import os as _os
+
+    for item in attachments:
+        try:
+            path = str((item or {}).get("path") or "")
+            if not path:
+                continue
+            kind = str((item or {}).get("type") or "file").lower()
+            reply_type = ReplyType.IMAGE_URL if kind == "image" else ReplyType.FILE
+            reply = Reply(reply_type, path)
+            try:
+                reply.file_name = str((item or {}).get("name") or _os.path.basename(path))
+            except Exception:
+                pass
+            send_to_origin(origin, reply)
+        except Exception as e:
+            logger.warning(f"[Task] Delivering attachment failed: {e}")
 
 
 def _web_result_text(task: dict, result: str) -> str:

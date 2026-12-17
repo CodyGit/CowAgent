@@ -20,8 +20,12 @@ class FlowTool(BaseTool):
         "不要尝试直接执行流程目录下的脚本。\n"
         "- list：列出可用流程及参数定义；\n"
         "- run：提交流程执行，flow 为流程名称，params 为参数对象；\n"
-        "- query：查询当前用户发起的流程任务；\n"
-        "- withdraw：撤回自己待审批的申请，传 approval_id。"
+        "- query：查询当前用户发起的流程任务及其最新状态；\n"
+        "- withdraw：撤回自己待审批的申请，传 approval_id。\n"
+        "流程任务由系统异步执行，状态会随时变化。不要凭对话历史推测任务状态；"
+        "用户询问任务进展、结果，或你要提到其他任务是否还在运行时，必须先调用 query 查看最新状态。"
+        "run 返回只代表本次提交，不代表其他任务仍在执行；没有 query 结果时不要主动列出其他任务。"
+        "消息中的 [图片: 路径]、[文件: 路径] 或 URL 可作为 file 类型参数传入，多个附件使用数组。"
     )
     params: dict = {
         "type": "object",
@@ -71,7 +75,10 @@ class FlowTool(BaseTool):
                 outcome = service.run_flow(flow_name, raw_params, agent=agent, context=context)
                 if not outcome.get("ok"):
                     return ToolResult.fail(f"Error: {outcome.get('error') or '流程执行失败'}")
-                return ToolResult.success(outcome.get("message") or "已提交")
+                message = outcome.get("message") or "已提交"
+                if outcome.get("action") == "executed":
+                    message += "。其他流程任务状态请先用 query 查询，不要凭历史推测。"
+                return ToolResult.success(message)
             if action == "query":
                 identity = identity_from_context(context)
                 include_all = identity == CONSOLE_IDENTITY

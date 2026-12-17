@@ -20,6 +20,8 @@ from agent.task import store as st
 from common.log import logger
 
 MAX_LOG_BYTES = 5 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 _processes: Dict[int, subprocess.Popen] = {}
 _cancelled: set = set()
 _lock = threading.Lock()
@@ -67,6 +69,20 @@ def _terminate(proc: subprocess.Popen) -> None:
             proc.kill()
         except Exception:
             pass
+
+
+def _decode_output(raw: bytes) -> str:
+    data = raw or b""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        import locale
+        for encoding in (locale.getpreferredencoding(False), "gbk", "latin-1"):
+            try:
+                return data.decode(encoding)
+            except Exception:
+                continue
+        return data.decode("utf-8", errors="replace")
 
 
 def _mask(text: str, secrets: List[str]) -> str:
@@ -130,6 +146,8 @@ def run_flow_task(task_id: int) -> Dict[str, Any]:
 
     log_dir = system_dir(ensure=True) / "task_logs" / str(task_id)
     os.makedirs(log_dir, exist_ok=True)
+    output_dir = system_dir(ensure=True) / "flow_outputs" / str(task_id)
+    os.makedirs(output_dir, exist_ok=True)
     stdout_path = os.path.join(str(log_dir), "stdout.log")
     stderr_path = os.path.join(str(log_dir), "stderr.log")
     started = time.time()
@@ -154,10 +172,14 @@ def run_flow_task(task_id: int) -> Dict[str, Any]:
             "initiator": run.get("initiator") or "",
             "approver": approver,
             "approvers": list(payload_approvers or []),
+            "output_dir": str(output_dir),
         },
     }
     secrets = flow.sensitive_values(params)
     env = os.environ.copy()
+    # Keep Python scripts' stdout/stderr UTF-8 so Chinese output survives on Windows.
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    env.setdefault("PYTHONUTF8", "1")
     kwargs: Dict[str, Any] = {}
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -192,8 +214,8 @@ def run_flow_task(task_id: int) -> Dict[str, Any]:
                 out_bytes, err_bytes = proc.communicate(timeout=2)
             except Exception:
                 out_bytes, err_bytes = b"", b""
-        stdout_text = (out_bytes or b"").decode("utf-8", errors="replace")
-        stderr_text = (err_bytes or b"").decode("utf-8", errors="replace")
+        stdout_text = _decode_output(out_bytes or b"")
+        stderr_text = _decode_output(err_bytes or b"")
     except Exception as e:
         stderr_text = str(e)
         exit_code = -1
@@ -213,6 +235,20 @@ def run_flow_task(task_id: int) -> Dict[str, Any]:
 
     masked_out = _clip(_mask(stdout_text, secrets))
     masked_err = _clip(_mask(stderr_text, secrets))
+    result_text = ""
+    attachments: List[Dict[str, Any]] = []
+    manifest_error = ""
+    structured = None
+    if exit_code == 0 and not timed_out and not cancelled:
+        try:
+            structured = _structured_result(stdout_text, str(output_dir), secrets)
+        except Exception as e:
+            manifest_error = str(e)
+        else:
+            if structured is not None:
+                result_text, attachments = structured
+            else:
+                result_text = masked_out
     try:
         with open(stdout_path, "w", encoding="utf-8") as f:
             f.write(masked_out)
@@ -222,10 +258,12 @@ def run_flow_task(task_id: int) -> Dict[str, Any]:
         logger.warning(f"[Flow] Could not write log files for task #{task_id}: {e}")
 
     finished = time.time()
+    flow_error = "执行超时" if timed_out else ("已取消" if cancelled else manifest_error)
     store.update_flow_run(
         task_id,
         exit_code=int(exit_code),
-        error="执行超时" if timed_out else ("已取消" if cancelled else ""),
+        error=flow_error,
+        attachments=attachments,
         finished_at=finished,
     )
     store.clear_flow_params(task_id)
@@ -244,11 +282,58 @@ def run_flow_task(task_id: int) -> Dict[str, Any]:
         error = f"脚本执行失败（退出码 {exit_code}）" + (f"：{detail}" if detail else "")
         return {"status": "failed", "error": error, "exit_code": exit_code,
                 "log_dir": str(log_dir)}
-    result = masked_out.strip()
+    if manifest_error:
+        return {"status": "failed", "error": f"流程结果格式错误：{manifest_error}",
+                "exit_code": exit_code, "log_dir": str(log_dir)}
+    result = _mask(result_text, secrets).strip()
     if len(result) > 4000:
         result = result[:4000].rstrip() + "…"
     return {"status": "done", "result": result or "流程执行完成",
-            "exit_code": exit_code, "log_dir": str(log_dir)}
+            "attachments": attachments, "exit_code": exit_code, "log_dir": str(log_dir)}
+
+
+def _structured_result(stdout_text: str, output_dir: str, secrets: List[str]):
+    stripped = (stdout_text or "").strip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        data = json.loads(stripped)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not any(k in data for k in ("text", "attachments", "files")):
+        return None
+    text = str(data.get("text") or "")
+    raw = data.get("attachments", data.get("files", []))
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list):
+        raw = [raw]
+    attachments = []
+    for item in raw:
+        if isinstance(item, str):
+            item = {"path": item}
+        if not isinstance(item, dict):
+            raise ValueError("附件项必须是对象")
+        path = str(item.get("path") or "").strip()
+        if not path:
+            raise ValueError("附件缺少 path")
+        if not os.path.isabs(path):
+            path = os.path.join(output_dir, path)
+        real = os.path.realpath(path)
+        if not os.path.isfile(real):
+            raise ValueError(f"附件不存在: {path}")
+        if os.path.getsize(real) > MAX_ATTACHMENT_BYTES:
+            raise ValueError(f"附件超过大小限制: {path}")
+        atype = str(item.get("type") or "").strip().lower()
+        if atype not in ("image", "file"):
+            atype = "image" if real.lower().endswith(_IMAGE_EXTS) else "file"
+        name = str(item.get("name") or os.path.basename(real))
+        attachments.append({
+            "path": real,
+            "type": atype,
+            "name": _mask(name, secrets) or os.path.basename(real),
+        })
+    return _mask(text, secrets), attachments
 
 
 def _load_flow(task: dict, flow_id: str) -> fc.Flow:

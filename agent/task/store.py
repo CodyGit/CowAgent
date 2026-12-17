@@ -138,6 +138,7 @@ _SCHEMA = (
         params_encrypted TEXT NOT NULL DEFAULT '',
         params_summary TEXT NOT NULL DEFAULT '[]',
         log_dir TEXT NOT NULL DEFAULT '',
+        attachments TEXT NOT NULL DEFAULT '[]',
         exit_code INTEGER NOT NULL DEFAULT 0,
         error TEXT NOT NULL DEFAULT '',
         created_at REAL NOT NULL DEFAULT 0,
@@ -180,6 +181,7 @@ _ADDED_COLUMNS: tuple = (
     ("approvals", "decided_by", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "flow_id", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "flow_version", "TEXT NOT NULL DEFAULT ''"),
+    ("flow_runs", "attachments", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 # Indexes on added columns, created once the columns exist.
@@ -1020,6 +1022,11 @@ class TaskStore:
         except Exception:
             summary = []
         run["params_summary"] = summary if isinstance(summary, list) else []
+        try:
+            attachments = json.loads(run.get("attachments") or "[]")
+        except Exception:
+            attachments = []
+        run["attachments"] = attachments if isinstance(attachments, list) else []
         return run
 
     def create_flow_task(
@@ -1101,13 +1108,15 @@ class TaskStore:
         return self._flow_run_row(row)
 
     def update_flow_run(self, task_id: int, **fields) -> bool:
-        allowed = {"params_encrypted", "params_summary", "log_dir", "exit_code",
-                   "error", "started_at", "finished_at"}
+        allowed = {"params_encrypted", "params_summary", "log_dir", "attachments",
+                   "exit_code", "error", "started_at", "finished_at"}
         fields = {k: v for k, v in fields.items() if k in allowed}
         if not fields:
             return False
         if "params_summary" in fields and not isinstance(fields["params_summary"], str):
             fields["params_summary"] = json.dumps(fields["params_summary"] or [], ensure_ascii=False)
+        if "attachments" in fields and not isinstance(fields["attachments"], str):
+            fields["attachments"] = json.dumps(fields["attachments"] or [], ensure_ascii=False)
         sets = ", ".join(f"{k} = ?" for k in fields)
         with self._lock:
             conn = self._connect()

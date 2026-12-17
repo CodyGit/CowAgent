@@ -85,6 +85,8 @@ def _flow_public(flow: fc.Flow) -> Dict[str, Any]:
         }
         if spec.type == "enum":
             item["values"] = list(spec.values)
+        if spec.type == "file":
+            item["multiple"] = spec.multiple
         if spec.has_default:
             item["default"] = spec.default
         params[name] = item
@@ -146,7 +148,7 @@ def evaluate_policy(flow: fc.Flow, identity: Optional[str]) -> Tuple[str, str]:
     if perms.allow is not None and identity not in perms.allow:
         return "deny", "你没有发起该流程的权限"
     if not perms.approval_required:
-        return "deny", "该流程需要管理员直接执行"
+        return "execute", ""
     if not perms.approvers:
         return "deny", "流程未配置审批人，默认拒绝执行"
     return "approval", ""
@@ -176,9 +178,38 @@ def _base_origin(context) -> Dict[str, Any]:
     return origin
 
 
+def _resolve_attachments(flow: fc.Flow, params: Dict[str, Any], agent) -> List[str]:
+    errors: List[str] = []
+    workspace = ""
+    if agent is not None:
+        workspace = str(getattr(agent, "workspace_dir", "") or getattr(agent, "effective_cwd", lambda: "")() or "")
+    for name, spec in flow.params.items():
+        if spec.type != "file" or name not in params:
+            continue
+        values = params[name] if isinstance(params[name], list) else [params[name]]
+        resolved = []
+        for value in values:
+            text = str(value).strip()
+            if text.startswith(("http://", "https://")):
+                resolved.append(text)
+                continue
+            path = os.path.expanduser(text)
+            if not os.path.isabs(path) and workspace:
+                path = os.path.join(workspace, path)
+            path = os.path.realpath(path)
+            if not os.path.exists(path):
+                errors.append(f"附件不存在: {text}")
+                continue
+            resolved.append(path)
+        params[name] = resolved if spec.multiple else (resolved[0] if resolved else "")
+    return errors
+
+
 def run_flow(flow_name: str, raw_params: Any, agent=None, context=None) -> Dict[str, Any]:
     flow = _load_bound_flow(agent, flow_name)
     params, errors = flow.validate_params(raw_params)
+    if not errors:
+        errors = _resolve_attachments(flow, params, agent)
     if errors:
         return {"ok": False, "error": "参数校验失败：" + "；".join(errors)}
     identity = identity_from_context(context)

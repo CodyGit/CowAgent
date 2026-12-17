@@ -150,11 +150,12 @@ def test_policy_priority():
     flow2 = fc.Flow(skill_name="f", base_dir=".", version="1.0", title="t",
                     permissions=fc.FlowPermissions(allow=("feishu:u",), admins=("feishu:admin",)))
     assert flow_service.evaluate_policy(flow2, "feishu:admin")[0] == "execute"
-    # approval.required=false 普通用户拒绝
+    # approval.required=false 时允许列表内普通用户直接执行
     flow3 = fc.Flow(skill_name="f", base_dir=".", version="1.0", title="t",
                     permissions=fc.FlowPermissions(allow=("feishu:u",), approvers=("feishu:a",),
                                                    approval_required=False))
-    assert flow_service.evaluate_policy(flow3, "feishu:u")[0] == "deny"
+    assert flow_service.evaluate_policy(flow3, "feishu:u")[0] == "execute"
+    assert flow_service.evaluate_policy(flow3, "feishu:other")[0] == "deny"
     # 未配置审批人默认拒绝
     flow4 = fc.Flow(skill_name="f", base_dir=".", version="1.0", title="t",
                     permissions=fc.FlowPermissions(allow=("feishu:u",)))
@@ -455,3 +456,115 @@ def test_handle_skill_replaced_supersedes_old_version(store, skill_root, patched
     t = store.get_task(task["id"])
     assert t["status"] == st.CANCELLED
     assert t["error_kind"] == st.ERROR_FLOW_SUPERSEDED
+
+
+def test_file_params_validate_and_resolve(store, skill_root, patched_load, monkeypatch, tmp_path):
+    _write_flow(skill_root, name="upload_flow", params={
+        "report": {"type": "string", "required": True, "label": "说明"},
+        "photo": {"type": "file", "required": True, "label": "图片"},
+        "attachments": {"type": "attachment", "required": False, "multiple": True, "label": "附件"},
+    }, summary=["report", "photo", "attachments"])
+    flow = fc.load_flow("upload_flow", str(skill_root / "upload_flow"))
+    assert flow.params["photo"].type == "file" and not flow.params["photo"].multiple
+    assert flow.params["attachments"].type == "file" and flow.params["attachments"].multiple
+    _, errors = flow.validate_params({"report": "r", "photo": "x.png", "attachments": ["a.pdf", "b.txt"]})
+    assert not errors
+    _, errors = flow.validate_params({"report": "r", "photo": ["x.png"]})
+    assert any("应为文件路径字符串" in e for e in errors)
+    _, errors = flow.validate_params({"report": "r", "photo": "x.png", "attachments": ["ok", ""]})
+    assert any("文件路径必须是非空字符串" in e for e in errors)
+
+    photo = tmp_path / "p.png"
+    photo.write_bytes(b"img")
+    doc = tmp_path / "d.txt"
+    doc.write_text("doc", encoding="utf-8")
+    monkeypatch.setattr("agent.flow.notify.notify_flow_approval", lambda *a, **k: None)
+    monkeypatch.setattr("agent.task.runner.wake_runner", lambda: None)
+    agent = _fake_agent(skill_root, name="upload_flow")
+    agent.workspace_dir = str(tmp_path)
+    ctx = {"channel_type": "web"}
+    out = flow_service.run_flow(
+        "upload_flow",
+        {"report": "r", "photo": "p.png", "attachments": ["d.txt"]},
+        agent=agent, context=ctx,
+    )
+    assert out["ok"] and out["action"] == "executed", out
+    run = store.get_flow_run(out["task"]["id"])
+    params = flow_service.encrypt_params  # keep import referenced
+    from agent.flow.crypto import decrypt_params
+    locked = decrypt_params(run["params_encrypted"])
+    assert locked["photo"] == str(photo.resolve())
+    assert locked["attachments"] == [str(doc.resolve())]
+    assert run["params_summary"][1]["value"] == "p.png"
+    assert run["params_summary"][2]["value"] == "d.txt"
+    missing = flow_service.run_flow(
+        "upload_flow", {"report": "r", "photo": "missing.png"}, agent=agent, context=ctx,
+    )
+    assert not missing["ok"] and "附件不存在" in missing["error"]
+
+
+def test_executor_structured_result_with_attachments(store, skill_root, patched_load, monkeypatch, tmp_path):
+    from agent.flow import executor as fexec
+    script = (
+        "import json,sys,os\n"
+        "data=json.load(sys.stdin)\n"
+        "out=data['context']['output_dir']\n"
+        "open(os.path.join(out,'chart.png'),'wb').write(b'PNGDATA')\n"
+        "open(os.path.join(out,'report.txt'),'w',encoding='utf-8').write('report')\n"
+        "print(json.dumps({'text':'done TOPSECRET','attachments':[{'path':'chart.png','type':'image','name':'趋势图'},{'path':'report.txt','type':'file'}]}))\n"
+    )
+    _write_flow(skill_root, script_body=script)
+    import common.state_dir as sd
+    monkeypatch.setattr(sd, "system_dir", lambda ensure=False, base=None: tmp_path / "system")
+    task = store.create_flow_task(
+        title="x", agent_id="agent1", origin={}, flow_id="reset", flow_version="1.0",
+        initiator="feishu:ou_user", params_digest="att1",
+        params_encrypted=flow_service.encrypt_params({"target": "a", "reason": "r", "password": "TOPSECRET"}),
+        params_summary=[], status=st.QUEUED,
+    )
+    store.update_task(task["id"], status=st.RUNNING, started_at=time.time())
+    outcome = fexec.run_flow_task(task["id"])
+    assert outcome["status"] == "done", outcome
+    assert "TOPSECRET" not in outcome["result"] and "done" in outcome["result"]
+    atts = outcome["attachments"]
+    assert len(atts) == 2
+    assert atts[0]["type"] == "image" and atts[0]["name"] == "趋势图"
+    assert os.path.isfile(atts[0]["path"])
+    assert atts[1]["type"] == "file" and atts[1]["name"] == "report.txt"
+    run = store.get_flow_run(task["id"])
+    assert len(run["attachments"]) == 2
+    # 结构化附件不含密码
+    assert "TOPSECRET" not in json.dumps(run["attachments"], ensure_ascii=False)
+
+
+def test_flow_deliver_result_sends_text_and_attachments(store, skill_root, monkeypatch, tmp_path):
+    from agent.task import runner
+    from bridge.reply import ReplyType
+
+    img = tmp_path / "a.png"
+    img.write_bytes(b"img")
+    doc = tmp_path / "b.txt"
+    doc.write_text("doc", encoding="utf-8")
+    task = store.create_flow_task(
+        title="天气查询", agent_id="agent1",
+        origin={"channel_type": "dingtalk", "receiver": "staff1", "is_group": False,
+                "session_id": "s1", "dingtalk_sender_staff_id": "staff1"},
+        flow_id="reset", flow_version="1.0", initiator="dingtalk:staff1",
+        params_digest="deliver1", params_encrypted="", params_summary=[], status=st.QUEUED,
+    )
+    store.update_task(task["id"], status=st.DONE, result="文字结果", finished_at=time.time())
+    store.update_flow_run(task["id"], attachments=[
+        {"path": str(img), "type": "image", "name": "图.png"},
+        {"path": str(doc), "type": "file", "name": "报告.txt"},
+    ])
+    texts = []
+    replies = []
+    monkeypatch.setattr("agent.task.origin.send_text_to_origin", lambda origin, text: texts.append(text) or True)
+    monkeypatch.setattr("agent.task.origin.send_to_origin", lambda origin, reply: replies.append(reply) or True)
+    monkeypatch.setattr("agent.task.notify.notify_task_done", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "_remember_in_origin", lambda *a, **k: None)
+    done = store.get_task(task["id"])
+    runner.deliver_result(done)
+    assert texts and "文字结果" in texts[0]
+    assert [r.type for r in replies] == [ReplyType.IMAGE_URL, ReplyType.FILE]
+    assert getattr(replies[1], "file_name", "") == "报告.txt"

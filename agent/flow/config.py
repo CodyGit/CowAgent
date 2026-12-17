@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 FLOW_FILE = "flow.json"
-PARAM_TYPES = ("string", "number", "boolean", "enum")
+PARAM_TYPES = ("string", "number", "boolean", "enum", "file")
 SCRIPT_SUFFIXES = (".py", ".sh")
 _VERSION_RE = re.compile(r"^\d+\.\d+$")
 _MEMBER_RE = re.compile(r"^[^\s:*?]+:[^\s:*?]+$")
@@ -32,6 +32,7 @@ class ParamSpec:
     values: Tuple[Any, ...] = ()
     default: Any = None
     has_default: bool = False
+    multiple: bool = False
 
     def display_label(self) -> str:
         return self.label or self.name
@@ -77,6 +78,8 @@ class Flow:
         for name, spec in self.params.items():
             if name in raw and raw[name] is not None:
                 value = raw[name]
+                if spec.type == "file" and spec.multiple and isinstance(value, str):
+                    value = [value]
                 ok, reason = _check_value(spec, value)
                 if not ok:
                     errors.append(f"参数 {name}（{spec.display_label()}）: {reason}")
@@ -96,7 +99,11 @@ class Flow:
                 continue
             if name not in params:
                 continue
-            items.append({"label": spec.display_label(), "value": _stringify(params[name])})
+            if spec.type == "file":
+                value = _file_display(params[name])
+            else:
+                value = _stringify(params[name])
+            items.append({"label": spec.display_label(), "value": value})
         return items
 
     def sensitive_values(self, params: Dict[str, Any]) -> List[str]:
@@ -117,7 +124,35 @@ def _stringify(value: Any) -> str:
     return str(value)
 
 
+def _file_display(value: Any) -> str:
+    values = value if isinstance(value, list) else [value]
+    names = []
+    for item in values:
+        text = str(item or "").strip()
+        if text.startswith("http://") or text.startswith("https://"):
+            from urllib.parse import unquote, urlparse
+
+            name = unquote(urlparse(text).path.rsplit("/", 1)[-1]) or text
+        else:
+            name = os.path.basename(text.rstrip("/\\")) or text
+        if name:
+            names.append(name)
+    return "、".join(names) if names else "-"
+
+
 def _check_value(spec: ParamSpec, value: Any) -> Tuple[bool, str]:
+    if spec.type == "file":
+        if spec.multiple:
+            if isinstance(value, str):
+                value = [value]
+            if not isinstance(value, list):
+                return False, "应为文件路径数组"
+            if any(not isinstance(item, str) or not item.strip() for item in value):
+                return False, "文件路径必须是非空字符串"
+            return True, ""
+        if not isinstance(value, str) or not value.strip():
+            return False, "应为文件路径字符串"
+        return True, ""
     if spec.type == "string":
         if not isinstance(value, str):
             return False, "应为字符串"
@@ -168,6 +203,8 @@ def _parse_params(raw: Any) -> Dict[str, ParamSpec]:
         if not isinstance(spec_raw, dict):
             raise FlowConfigError(f"参数 {name} 的定义必须是对象")
         ptype = spec_raw.get("type")
+        if ptype == "attachment":
+            ptype = "file"
         if ptype not in PARAM_TYPES:
             raise FlowConfigError(f"参数 {name} 的类型不支持: {ptype!r}")
         required = spec_raw.get("required", False)
@@ -185,6 +222,11 @@ def _parse_params(raw: Any) -> Dict[str, ParamSpec]:
             if not isinstance(raw_values, list) or not raw_values:
                 raise FlowConfigError(f"enum 参数 {name} 必须配置非空的 values")
             values = tuple(raw_values)
+        multiple = spec_raw.get("multiple", False)
+        if not isinstance(multiple, bool):
+            raise FlowConfigError(f"参数 {name} 的 multiple 必须是布尔值")
+        if multiple and ptype != "file":
+            raise FlowConfigError(f"只有 file 参数 {name} 可以配置 multiple")
         spec = ParamSpec(
             name=name,
             type=ptype,
@@ -192,12 +234,14 @@ def _parse_params(raw: Any) -> Dict[str, ParamSpec]:
             label=label or name,
             sensitive=sensitive,
             values=values,
+            multiple=multiple,
         )
         if "default" in spec_raw:
             default = spec_raw["default"]
             copy = ParamSpec(
                 name=name, type=ptype, required=required, label=label or name,
                 sensitive=sensitive, values=values, default=default, has_default=True,
+                multiple=multiple,
             )
             ok, reason = _check_value(copy, default)
             if not ok:

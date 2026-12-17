@@ -132,6 +132,7 @@ def _flow_detail(task: dict, store) -> dict:
         "initiator": run.get("initiator") or "",
         "approver": approver,
         "params_summary": run.get("params_summary") or [],
+        "attachments": run.get("attachments") or [],
         "exit_code": run.get("exit_code") or 0,
         "error": run.get("error") or "",
         "log_dir": log_dir,

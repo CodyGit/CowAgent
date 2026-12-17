@@ -977,6 +977,11 @@ function renderBoardDetailPost(task) {
     const flow = task.source === 'flow' && task.flow ? task.flow : null;
     const flowParams = flow ? (flow.params_summary || []).map(item =>
         `<div class="bd-fact"><div class="bd-meta-label">${escapeHtml(item.label || '')}</div><div class="bd-meta-value">${escapeHtml(item.value || '')}</div></div>`).join('') : '';
+    const flowAttachments = flow && flow.attachments && flow.attachments.length
+        ? `<div class="bd-fact"><div class="bd-meta-label">${escapeHtml(t('flow_detail_attachments'))}</div><div class="bd-meta-value">${flow.attachments.map(att => {
+            const url = `/api/file?path=${encodeURIComponent(att.path || '')}`;
+            return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener"><i class="fas ${att.type === 'image' ? 'fa-image' : 'fa-file'}"></i> ${escapeHtml(att.name || '')}</a>`;
+        }).join('<br>')}</div></div>` : '';
     const flowBlock = flow ? `
         <section class="td-desc" data-flow-detail>
             <div class="td-desc-head">
@@ -987,6 +992,7 @@ function renderBoardDetailPost(task) {
                 <div class="bd-fact"><div class="bd-meta-label">${escapeHtml(t('flow_detail_initiator'))}</div><div class="bd-meta-value">${escapeHtml(flow.initiator || '')}</div></div>
                 ${flow.approver ? `<div class="bd-fact"><div class="bd-meta-label">${escapeHtml(t('flow_detail_approver'))}</div><div class="bd-meta-value">${escapeHtml(flow.approver)}</div></div>` : ''}
                 ${flowParams}
+                ${flowAttachments}
             </div>
             ${flow.stdout ? `<div class="bd-meta-label">${escapeHtml(t('flow_detail_stdout'))}</div><pre class="msg-content">${escapeHtml(flow.stdout)}</pre>` : ''}
             ${flow.stderr ? `<div class="bd-meta-label">${escapeHtml(t('flow_detail_stderr'))}</div><pre class="msg-content">${escapeHtml(flow.stderr)}</pre>` : ''}
