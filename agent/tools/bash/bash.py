@@ -246,6 +246,13 @@ SAFETY:
             p and p in command for p in credential_paths()
         ):
             return ToolResult.fail(DENIED_MESSAGE)
+        try:
+            from agent.flow.protect import DENIED_FLOW_MESSAGE, is_protected_command
+
+            if is_protected_command(command, getattr(self, "cwd", "") or ""):
+                return ToolResult.fail(DENIED_FLOW_MESSAGE)
+        except Exception:
+            pass
 
         # Optional safety check - only warn about extremely dangerous commands
         if self.safety_mode:

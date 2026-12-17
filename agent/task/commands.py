@@ -82,14 +82,21 @@ def _belongs_to(item: dict, channel_type: str, receiver: str) -> bool:
     return belongs_to(item, {"channel_type": channel_type or "", "receiver": receiver or ""})
 
 
-def _pending_for(channel_type: str, receiver: str) -> List[dict]:
-    return [
-        a for a in st.get_task_store().list_approvals(status=st.PENDING, limit=500)
-        if _belongs_to(a, channel_type, receiver)
-    ]
+def _pending_for(channel_type: str, receiver: str, sender_id: str = "") -> List[dict]:
+    actor = f"{channel_type}:{sender_id}" if channel_type and sender_id else ""
+    rows = []
+    for a in st.get_task_store().list_approvals(status=st.PENDING, limit=500):
+        if a.get("kind") == "flow":
+            payload = a.get("payload") or {}
+            approvers = payload.get("approvers") or []
+            if actor and actor in approvers:
+                rows.append(a)
+        elif _belongs_to(a, channel_type, receiver):
+            rows.append(a)
+    return rows
 
 
-def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "") -> Optional[str]:
+def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "", sender_id: str = "") -> Optional[str]:
     """Handle a decision reply; return the confirmation to send, or None to let
     the message through to the agent as usual. ``quoted`` is the text of the
     message the reply quotes, if any: quoting a card stands in for its number."""
@@ -101,13 +108,14 @@ def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "") ->
     decision, approval_id, note, choice = parsed
     if approval_id is None:
         approval_id = quoted_id
-    return _decide(decision, approval_id, note, channel_type, receiver, choice)
+    return _decide(decision, approval_id, note, channel_type, receiver, choice, sender_id=sender_id)
 
 
 def _decide(decision: str, approval_id: Optional[int], note: str,
-            channel_type: str, receiver: str, choice: Optional[int] = None) -> Optional[str]:
+            channel_type: str, receiver: str, choice: Optional[int] = None,
+            sender_id: str = "") -> Optional[str]:
     try:
-        mine = _pending_for(channel_type, receiver)
+        mine = _pending_for(channel_type, receiver, sender_id)
     except Exception as e:
         logger.warning(f"[Task] Could not read approvals: {e}")
         return None
@@ -123,12 +131,23 @@ def _decide(decision: str, approval_id: Optional[int], note: str,
     else:
         target = next((a for a in mine if a["id"] == approval_id), None)
         if target is None:
+            raw = st.get_task_store().get_approval(approval_id)
+            if raw is not None and raw.get("kind") == "flow":
+                target = raw
+            else:
+                return None
+        if target is None:
             return None
 
     from agent.task.approval import DecisionError, decide
 
+    actor = f"{channel_type}:{sender_id}" if channel_type and sender_id else ""
+    if target.get("kind") == "flow" and not actor:
+        return i18n.t(f"审批 #{target['id']} 无法识别你的身份，请在控制台处理。",
+                      f"Approval #{target['id']}: could not identify you; use the console.")
     try:
-        outcome = decide(target["id"], decision, note=note, via=channel_type or "im", choice=choice)
+        outcome = decide(target["id"], decision, note=note, via=channel_type or "im",
+                         choice=choice, actor=actor or None)
     except DecisionError as e:
         return i18n.t(f"审批 #{target['id']} 无法处理：{e}", f"Approval #{target['id']} could not be settled: {e}")
     except Exception as e:
@@ -137,6 +156,12 @@ def _decide(decision: str, approval_id: Optional[int], note: str,
 
     settled = outcome.get("approval") if isinstance(outcome, dict) else None
     picked = (settled or {}).get("choice") or ""
+    if target.get("kind") == "flow":
+        if decision == "approve":
+            return i18n.t(f"已通过 #{target['id']}，流程开始执行。",
+                          f"Approved #{target['id']}; the flow will run.")
+        return i18n.t(f"已驳回 #{target['id']}，流程已取消。",
+                      f"Rejected #{target['id']}; the flow is cancelled.")
     if decision == "approve" and picked:
         return i18n.t(f"已通过 #{target['id']}，选择「{picked}」，继续执行。",
                       f"Approved #{target['id']} with \"{picked}\"; carrying on.")

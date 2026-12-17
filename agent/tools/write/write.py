@@ -73,6 +73,14 @@ class Write(BaseTool):
             # Resolve path (may raise PermissionError for protected locations)
             absolute_path = self._resolve_path(path)
 
+            try:
+                from agent.flow.protect import DENIED_FLOW_MESSAGE, is_protected_path
+
+                if is_protected_path(absolute_path):
+                    return ToolResult.fail(DENIED_FLOW_MESSAGE)
+            except Exception:
+                pass
+
             # Create parent directory (if needed)
             parent_dir = os.path.dirname(absolute_path)
             if parent_dir:

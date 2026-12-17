@@ -418,6 +418,13 @@ class SearchFiles(BaseTool):
                 return ToolResult.fail(f"Error: invalid regex pattern: {e}")
 
         root = self._resolve_path(path)
+        try:
+            from agent.flow.protect import DENIED_FLOW_MESSAGE, is_protected_path
+
+            if is_protected_path(root):
+                return ToolResult.fail(DENIED_FLOW_MESSAGE)
+        except Exception:
+            pass
         if self._is_credential_path(root):
             return ToolResult.fail(
                 "Error: Access denied. API keys and credentials must be accessed through the env_config tool only."

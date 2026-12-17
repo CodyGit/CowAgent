@@ -26,6 +26,7 @@ from agent.tools.agent_delegate.agent_delegate import AgentDelegateTool
 from agent.tools.subagent.subagent import SubagentTool
 from agent.tools.task.task import TaskTool
 from agent.tools.task.request_approval import RequestApprovalTool
+from agent.tools.flow.flow_tool import FlowTool
 
 # Import tools with optional dependencies
 _PIP_PACKAGES = {
@@ -170,6 +171,7 @@ __all__ = [
     'SubagentTool',
     'TaskTool',
     'RequestApprovalTool',
+    'FlowTool',
     'AgentDelegateTool',
     'EnvConfig',
     'SchedulerTool',

@@ -297,6 +297,14 @@ class SchedulerTool(BaseTool):
                 "permission_mode": self._creator_permission_mode(context),
                 "by_admin": is_admin_turn(context),
             }
+            try:
+                from agent.flow.identity import identity_from_context
+
+                identity = identity_from_context(context)
+                if identity:
+                    action["flow_identity"] = identity
+            except Exception:
+                pass
             # silent only applies to ai_task; fixed messages always deliver
             if kwargs.get("silent", False):
                 action["silent"] = True

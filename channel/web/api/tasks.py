@@ -7,6 +7,7 @@ results its inbox lists.
 """
 
 import json
+import os
 import re
 import time
 
@@ -87,7 +88,56 @@ def _approval_view(approval: dict, titles: dict = None) -> dict:
     view["origin_session_id"] = origin.get("session_id") or approval.get("session_id") or ""
     if titles is not None and approval.get("task_id"):
         view["task_title"] = titles.get(approval["task_id"], "")
+    if view.get("kind") == "flow":
+        payload = view.get("payload") if isinstance(view.get("payload"), dict) else {}
+        safe = {
+            key: payload.get(key)
+            for key in ("flow_id", "flow_version", "initiator", "approvers",
+                        "summary_fields", "deadline", "agent_id")
+            if key in payload
+        }
+        view["payload"] = safe
+        view["flow_id"] = safe.get("flow_id") or ""
     return view
+
+
+def _flow_detail(task: dict, store) -> dict:
+    run = store.get_flow_run(task["id"])
+    if run is None:
+        return {}
+    log_dir = run.get("log_dir") or ""
+    stdout, stderr = "", ""
+    if log_dir:
+        for key, name in (("stdout", "stdout.log"), ("stderr", "stderr.log")):
+            path = os.path.join(log_dir, name)
+            try:
+                if os.path.isfile(path):
+                    with open(path, "r", encoding="utf-8", errors="replace") as f:
+                        value = f.read(2000)
+                    if key == "stdout":
+                        stdout = value
+                    else:
+                        stderr = value
+            except OSError:
+                pass
+    approvals = store.list_approvals(task_id=task["id"], limit=20)
+    approver = ""
+    for approval in reversed(approvals):
+        if approval.get("kind") == "flow" and approval.get("decided_by"):
+            approver = approval.get("decided_by")
+            break
+    return {
+        "flow_id": task.get("flow_id") or run.get("flow_id") or "",
+        "skill_version": task.get("flow_version") or run.get("skill_version") or "",
+        "initiator": run.get("initiator") or "",
+        "approver": approver,
+        "params_summary": run.get("params_summary") or [],
+        "exit_code": run.get("exit_code") or 0,
+        "error": run.get("error") or "",
+        "log_dir": log_dir,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
 
 
 def _target_from(data: dict):
@@ -138,7 +188,7 @@ class TasksHandler:
             from agent.task.store import get_task_store
 
             params = web.input(agent_id='', limit='200', status='', source='', offset='0', before='',
-                               finished_after='')
+                               finished_after='', flow_id='')
             store = get_task_store()
             try:
                 finished_after = float(params.finished_after or 0) or None
@@ -149,6 +199,7 @@ class TasksHandler:
                 "agent_id": _request_agent_id(params),
                 "source": params.source or None,
                 "finished_after": finished_after,
+                "flow_id": str(params.flow_id or "").strip() or None,
             }
             limit = _int_param(params.limit, 200, 1, 500)
             before = _parse_cursor(params.before)
@@ -421,6 +472,8 @@ class TaskDetailHandler:
             parent = store.get_task(task["parent_id"]) if task.get("parent_id") else None
             view["parent"] = _task_ref(parent) if parent else None
             view["children"] = [_task_ref(t) for t in store.list_children(task["id"])]
+            if task.get("source") == st.SOURCE_FLOW:
+                view["flow"] = _flow_detail(task, store)
             return _ok(task=view, approvals=[_approval_view(a) for a in reversed(approvals)])
         except Exception as e:
             logger.error(f"[WebChannel] Task detail error: {e}")
@@ -534,12 +587,14 @@ class ApprovalDecideHandler:
                     choice = int(choice)
                 except (TypeError, ValueError):
                     return _error("choice must be an option index")
+            from agent.flow.identity import CONSOLE_IDENTITY
             try:
                 outcome = decide(
                     int(approval_id), decision,
                     note=str(data.get("note") or "").strip(),
                     via="web",
                     choice=choice,
+                    actor=CONSOLE_IDENTITY,
                 )
             except DecisionError as e:
                 return _error(str(e))

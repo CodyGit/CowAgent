@@ -63,7 +63,15 @@ class Ls(BaseTool):
         
         # Resolve path
         absolute_path = self._resolve_path(path)
-        
+
+        try:
+            from agent.flow.protect import DENIED_FLOW_MESSAGE, is_protected_path
+
+            if is_protected_path(absolute_path):
+                return ToolResult.fail(DENIED_FLOW_MESSAGE)
+        except Exception:
+            pass
+
         # Security check: Prevent accessing sensitive config directory
         env_config_dir = expand_path("~/.cow")
         if os.path.abspath(absolute_path) == os.path.abspath(env_config_dir):

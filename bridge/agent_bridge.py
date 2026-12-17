@@ -2456,6 +2456,12 @@ class AgentBridge:
             messages_to_store = self._unsign_thinking_blocks(new_messages)
         else:
             messages_to_store = self._strip_thinking_blocks(new_messages)
+        try:
+            from agent.flow.redact import redact_flow_messages
+
+            messages_to_store = redact_flow_messages(messages_to_store)
+        except Exception as e:
+            logger.debug(f"[AgentBridge] Flow arg redaction skipped: {e}")
 
         stored = False
         try:

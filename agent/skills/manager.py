@@ -545,7 +545,13 @@ class SkillManager:
             target_dir = os.path.join(target_skills_dir, skill_name)
             
             try:
-                shutil.copytree(source_dir, target_dir)
+                if os.path.isfile(os.path.join(source_dir, "flow.json")):
+                    os.makedirs(target_dir, exist_ok=True)
+                    skill_md = os.path.join(source_dir, "SKILL.md")
+                    if os.path.isfile(skill_md):
+                        shutil.copy2(skill_md, os.path.join(target_dir, "SKILL.md"))
+                else:
+                    shutil.copytree(source_dir, target_dir)
                 logger.debug(f"Synced skill '{skill_name}' to {target_dir}")
             except Exception as e:
                 logger.warning(f"Failed to sync skill '{skill_name}': {e}")

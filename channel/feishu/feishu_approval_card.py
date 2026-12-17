@@ -119,6 +119,8 @@ def build_settled_card(approval: dict, task: Optional[dict]) -> Dict[str, Any]:
         template, head = "green", i18n.t(f"已通过 #{aid} · {label}", f"Approved #{aid} · {label}")
     elif status == "rejected":
         template, head = "red", i18n.t(f"已驳回 #{aid} · {label}", f"Rejected #{aid} · {label}")
+    elif status == "withdrawn":
+        template, head = "grey", i18n.t(f"已撤回 #{aid} · {label}", f"Withdrawn #{aid} · {label}")
     else:
         template, head = "grey", i18n.t(f"已失效 #{aid} · {label}", f"Closed #{aid} · {label}")
     elements = _facts(approval, task)
@@ -156,7 +158,7 @@ def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str, Option
     return name, aid, note, choice
 
 
-def handle_action(parsed: Tuple, callers: Set[str], instance_id: str) -> Dict[str, Any]:
+def handle_action(parsed: Tuple, callers: Set[str], instance_id: str, actor: str = "") -> Dict[str, Any]:
     """Settle the approval a click names and answer with the card's new look."""
     from agent.task import store as st
     from agent.task.approval import DecisionError, decide
@@ -166,21 +168,28 @@ def handle_action(parsed: Tuple, callers: Set[str], instance_id: str) -> Dict[st
     store = st.get_task_store()
     approval = store.get_approval(aid)
     origin = (approval or {}).get("origin") or {}
-    if (approval is None or origin.get("channel_type") != "feishu"
+    is_flow = bool(approval and approval.get("kind") == "flow")
+    if approval is None or (not is_flow and (
+            origin.get("channel_type") != "feishu"
             or origin.get("receiver") not in callers
-            or (origin.get("instance_id") and instance_id and origin["instance_id"] != instance_id)):
+            or (origin.get("instance_id") and instance_id and origin["instance_id"] != instance_id))):
         return _toast("error", i18n.t("这条审批不属于当前会话", "This approval does not belong to this chat"))
     task = store.get_task(approval["task_id"]) if approval.get("task_id") else None
     if approval["status"] != st.PENDING:
         return _respond("info", i18n.t("这条审批已经处理过了", "This approval was already settled"),
                         build_settled_card(approval, task))
     try:
-        outcome = decide(aid, action, note=note, via="feishu", choice=choice)
+        outcome = decide(aid, action, note=note, via="feishu", choice=choice,
+                         actor=actor if is_flow else None)
     except DecisionError as e:
         fresh = store.get_approval(aid) or approval
         return _respond("info", str(e), build_settled_card(fresh, task))
     settled = outcome["approval"]
-    if action == "reject":
+    if is_flow and action == "reject":
+        message = i18n.t("已驳回，流程已取消", "Rejected; the flow is cancelled")
+    elif is_flow:
+        message = i18n.t("已通过，流程开始执行", "Approved; the flow will run")
+    elif action == "reject":
         message = i18n.t("已驳回，任务会按你的意见调整", "Rejected; the task will adjust")
     else:
         message = i18n.t("已通过，任务继续执行", "Approved; the task carries on")

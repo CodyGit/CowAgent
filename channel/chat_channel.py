@@ -635,11 +635,18 @@ class ChatChannel(Channel):
         quoting a task's notice to that task; True when handled."""
         try:
             from agent.task.commands import try_handle
+            access = context.get("access")
+            sender_id = str(getattr(access, "sender_id", "") or "") if access is not None else ""
+            if not sender_id:
+                msg = context.get("msg")
+                sender_id = str(getattr(msg, "other_user_id", "") or getattr(msg, "from_user_id", "")
+                                or getattr(msg, "sender_staff_id", "") or "")
             text = try_handle(
                 context.content,
                 context.get("channel_type") or "",
                 str(context.get("receiver") or ""),
                 quoted=str(getattr(context.get("msg"), "quoted_content", "") or ""),
+                sender_id=sender_id,
             )
         except Exception as e:
             logger.warning(f"[chat_channel] Approval reply check failed: {e}")

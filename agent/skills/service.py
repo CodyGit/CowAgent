@@ -757,6 +757,12 @@ class SkillService:
 
         # Refresh will remove the deleted skill from config automatically
         self.manager.refresh_skills()
+        try:
+            from agent.flow.service import handle_skill_replaced
+
+            handle_skill_replaced(name, base_dir=skill_dir)
+        except Exception as e:
+            logger.warning(f"[SkillService] Flow cleanup for deleted skill '{name}' failed: {e}")
         logger.info(f"[SkillService] delete: skill '{name}' deleted")
 
     # ------------------------------------------------------------------

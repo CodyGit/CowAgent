@@ -69,6 +69,7 @@ def decide(
     via: str = "web",
     background: bool = True,
     choice: Optional[int] = None,
+    actor: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Settle one approval and set its task moving again.
 
@@ -85,6 +86,15 @@ def decide(
         raise DecisionError("approval not found")
     if approval["status"] != st.PENDING:
         raise DecisionError("approval already settled")
+    if approval.get("kind") == "flow":
+        from agent.flow.service import FlowError, decide_flow_approval
+
+        try:
+            return decide_flow_approval(
+                approval_id, decision, actor=actor, note=note, via=via, choice=choice,
+            )
+        except FlowError as e:
+            raise DecisionError(str(e)) from e
     approve = decision == "approve"
     status = st.APPROVED if approve else st.REJECTED
     picked = ""

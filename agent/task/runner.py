@@ -49,6 +49,7 @@ class TaskRunner:
         self._active: Dict[int, str] = {}  # task id -> cancel token of its run
         self._scheduled: set = set()  # ids in _active that are scheduled runs
         self._lock = threading.Lock()
+        self._last_housekeeping = 0.0
 
     @property
     def running(self) -> bool:
@@ -89,6 +90,15 @@ class TaskRunner:
         with self._lock:
             token = self._active.get(task_id)
         if not token:
+            if st.get_task_store().get_flow_run(task_id) is not None:
+                from agent.flow.executor import cancel_process
+
+                cancel_process(task_id)
+            return
+        if str(token).startswith("flow:"):
+            from agent.flow.executor import cancel_process
+
+            cancel_process(task_id)
             return
         try:
             from agent.protocol import get_cancel_registry
@@ -103,6 +113,9 @@ class TaskRunner:
             token = self._active.get(task_id)
         if not token:
             return False
+        if str(token).startswith("flow:"):
+            task = st.get_task_store().get_task(task_id)
+            return bool(task and task.get("status") == st.STOPPING)
         from agent.protocol import get_cancel_registry
 
         event = get_cancel_registry().get_event(token)
@@ -111,6 +124,7 @@ class TaskRunner:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
+                self._housekeeping()
                 store = st.get_task_store()
                 # A follow-up can requeue a task while the previous worker is
                 # still delivering its result. Let that worker release its
@@ -129,7 +143,30 @@ class TaskRunner:
             self._wake.wait(_POLL_SECONDS)
             self._wake.clear()
 
+    def _housekeeping(self) -> None:
+        now = time.time()
+        if now - self._last_housekeeping < 30:
+            return
+        self._last_housekeeping = now
+        try:
+            from agent.flow.service import cleanup_logs, timeout_scan
+
+            timeout_scan(now)
+            cleanup_logs(now)
+        except Exception as e:
+            logger.debug(f"[Task] Flow housekeeping failed: {e}")
+
     def _launch(self, task: dict) -> None:
+        if task.get("source") == st.SOURCE_FLOW:
+            with self._lock:
+                self._active[task["id"]] = f"flow:{task['id']}"
+            threading.Thread(
+                target=self._run_flow,
+                args=(task,),
+                daemon=True,
+                name=f"flow-task-{task['id']}",
+            ).start()
+            return
         agent_bridge = _get_bridge()
         agent_id = task.get("agent_id") or agent_bridge.agent_registry.default_agent_id
         token = f"task_{task['id']}_{uuid.uuid4().hex[:8]}"
@@ -156,6 +193,58 @@ class TaskRunner:
             target=run, daemon=True,
             name=f"task-{task['id']}",
         ).start()
+
+    def _run_flow(self, task: dict) -> None:
+        task_id = int(task["id"])
+        store = st.get_task_store()
+        try:
+            from agent.flow.executor import run_flow_task
+
+            outcome = run_flow_task(task_id)
+            current = store.get_task(task_id)
+            if current is None or current["status"] in st.FINISHED_STATUSES:
+                return
+            status = outcome.get("status")
+            if status == "cancelled" or current["status"] == st.STOPPING:
+                store.update_task(
+                    task_id, expect_status=[st.RUNNING, st.STOPPING],
+                    status=st.CANCELLED, error=outcome.get("error") or "任务已取消",
+                    error_kind=st.ERROR_FLOW_CANCELLED, finished_at=time.time(),
+                )
+                store.clear_flow_params(task_id)
+            elif status == "failed":
+                error = outcome.get("error") or "流程执行失败"
+                if store.update_task(
+                    task_id, expect_status=[st.RUNNING],
+                    status=st.FAILED, error=error,
+                    error_kind=outcome.get("error_kind") or "", finished_at=time.time(),
+                ):
+                    self._notify_failure(store.get_task(task_id) or task, error)
+                    store.clear_flow_params(task_id)
+            else:
+                result = outcome.get("result") or "流程执行完成"
+                if store.update_task(
+                    task_id, expect_status=[st.RUNNING],
+                    status=st.DONE, result=result, error="", finished_at=time.time(),
+                ):
+                    done = store.get_task(task_id)
+                    if done:
+                        deliver_result(done)
+                    store.clear_flow_params(task_id)
+        except Exception as e:
+            logger.error(f"[Task] Flow task #{task_id} crashed: {e}", exc_info=True)
+            try:
+                if store.update_task(task_id, expect_status=[st.RUNNING], status=st.FAILED,
+                                     error=str(e), finished_at=time.time()):
+                    self._notify_failure(store.get_task(task_id) or task, str(e))
+                store.clear_flow_params(task_id)
+            except Exception:
+                pass
+        finally:
+            with self._lock:
+                self._active.pop(task_id, None)
+                self._scheduled.discard(task_id)
+            self._wake.set()
 
     def _run(self, task: dict, agent_id: str, token: str) -> None:
         task_id = task["id"]
@@ -368,6 +457,8 @@ def _run_agent(task: dict, agent_id: str, prompt: str, token: str, outcome: dict
         # Lets the run end with nothing to report, as scheduled runs may.
         context["is_scheduled_task"] = True
     context["by_admin"] = created_by_admin(task.get("origin"))
+    if (task.get("origin") or {}).get("flow_identity"):
+        context["flow_identity"] = (task.get("origin") or {}).get("flow_identity")
     context["display"] = _round_display(task, prompt)
     from agent.task.origin import serving_web_channel
 
@@ -673,16 +764,55 @@ def split_task(parent: dict, title: str, prompt: str, dedupe_key: str,
     )
 
 
+def _cancel_flow_children(parent_id: int, reason: str = "父任务已取消") -> None:
+    """Recursively cancel unfinished flow child tasks of a cancelled task."""
+    store = st.get_task_store()
+    for child in store.list_children(parent_id, limit=1000):
+        if child.get("status") not in st.ACTIVE_STATUSES:
+            continue
+        if child.get("source") == st.SOURCE_FLOW:
+            store.cancel_flow_task_state(
+                child["id"], st.ERROR_FLOW_CANCELLED, error=f"已取消，{reason}",
+            )
+            try:
+                from agent.flow.executor import cancel_process
+
+                cancel_process(child["id"])
+            except Exception:
+                pass
+            _cancel_flow_children(child["id"], reason)
+        else:
+            _cancel_flow_children(child["id"], reason)
+
+
 def cancel_task(task_id: int) -> bool:
     """Stop a task. A run in flight here is told to stop and the task shows
     as stopping until it has (``TaskRunner._run`` then marks it cancelled);
     one with nothing running is cancelled at once."""
     store = st.get_task_store()
     runner = get_runner()
+    task = store.get_task(task_id)
+    if task is not None and task.get("source") == st.SOURCE_FLOW:
+        if runner.is_active(task_id) and store.update_task(
+                task_id, expect_status=[st.RUNNING], status=st.STOPPING):
+            store.expire_for_task(task_id)
+            runner.cancel(task_id)
+            _cancel_flow_children(task_id)
+            logger.info(f"[Task] #{task_id} stopping")
+            return True
+        changed = store.cancel_flow_task_state(task_id, st.ERROR_FLOW_CANCELLED, error="任务已取消")
+        runner.cancel(task_id)
+        _cancel_flow_children(task_id)
+        if not changed:
+            current = store.get_task(task_id)
+            return bool(current and current["status"] == st.STOPPING)
+        logger.info(f"[Task] #{task_id} cancelled")
+        return True
     if runner.is_active(task_id) and store.update_task(
             task_id, expect_status=[st.RUNNING], status=st.STOPPING):
         store.expire_for_task(task_id)
         runner.cancel(task_id)
+        _cancel_flow_children(task_id)
         logger.info(f"[Task] #{task_id} stopping")
         return True
     if not store.update_task(task_id, expect_status=[st.QUEUED, st.RUNNING, st.WAITING],
@@ -691,6 +821,7 @@ def cancel_task(task_id: int) -> bool:
         return bool(task and task["status"] == st.STOPPING)
     store.expire_for_task(task_id)
     runner.cancel(task_id)
+    _cancel_flow_children(task_id)
     logger.info(f"[Task] #{task_id} cancelled")
     return True
 
@@ -780,6 +911,8 @@ def retry_task(task_id: int) -> bool:
     store = st.get_task_store()
     task = store.get_task(task_id)
     if task is None or task["status"] not in st.FINISHED_STATUSES:
+        return False
+    if task.get("source") == st.SOURCE_FLOW:
         return False
     origin = dict(task.get("origin") or {})
     origin.pop("follow_up", None)

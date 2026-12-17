@@ -1068,6 +1068,8 @@ def _execute_agent_task(
         context["is_scheduled_task"] = True
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
         context["by_admin"] = created_by_admin(action)
+        if action.get("flow_identity"):
+            context["flow_identity"] = action["flow_identity"]
         
         try:
             # Each run starts clean: earlier runs of the task are not its context.
@@ -1352,6 +1354,8 @@ def _execute_skill_call(
         context["is_scheduled_task"] = True
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
         context["by_admin"] = created_by_admin(action)
+        if action.get("flow_identity"):
+            context["flow_identity"] = action["flow_identity"]
 
         try:
             reply = agent_bridge.agent_reply(query, context=context, on_event=None, clear_history=True)

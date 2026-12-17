@@ -785,8 +785,9 @@ class FeiShuChanel(ChatChannel):
         }
         approval_action = feishu_approval_card.parse_action(action)
         if approval_action is not None:
+            actor = f"feishu:{operator.get('open_id')}" if operator.get("open_id") else ""
             response = feishu_approval_card.handle_action(
-                approval_action, callback_receivers, self.instance_id or ""
+                approval_action, callback_receivers, self.instance_id or "", actor=actor
             )
             logger.info(
                 f"[FeiShu] approval card action handled, "

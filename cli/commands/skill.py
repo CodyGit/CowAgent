@@ -86,6 +86,15 @@ def _replace_skill_dir(source: str, target: str) -> None:
     from common.directory_replace import replace_directory
 
     replace_directory(source, target)
+    try:
+        from agent.flow.service import handle_skill_replaced
+
+        name = os.path.basename(os.path.normpath(target))
+        handle_skill_replaced(name, base_dir=target)
+    except Exception as e:
+        from common.log import logger
+
+        logger.warning(f"[Skill] Flow version check skipped for {target}: {e}")
 
 
 def _strip_github_url_suffix(url: str) -> str:
@@ -422,16 +431,23 @@ def _register_installed_skill(name: str, source: str = "cowhub", display_name: s
         except Exception:
             config = {}
 
+    skill_dir = os.path.join(skills_dir, name)
+    flow_version = _read_flow_version(skill_dir)
     if name in config:
+        changed = False
         if display_name and not config[name].get("display_name"):
             config[name]["display_name"] = display_name
+            changed = True
+        if flow_version and config[name].get("version") != flow_version:
+            config[name]["version"] = flow_version
+            changed = True
+        if changed:
             try:
                 _write_skills_config(config, skills_dir)
             except Exception:
                 pass
         return
 
-    skill_dir = os.path.join(skills_dir, name)
     description = _read_skill_description(skill_dir) or ""
 
     entry = {
@@ -444,12 +460,27 @@ def _register_installed_skill(name: str, source: str = "cowhub", display_name: s
     }
     if display_name:
         entry["display_name"] = display_name
+    if flow_version:
+        entry["version"] = flow_version
     config[name] = entry
 
     try:
         _write_skills_config(config, skills_dir)
     except Exception:
         pass
+
+
+def _read_flow_version(skill_dir: str) -> str:
+    path = os.path.join(skill_dir, "flow.json")
+    if not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        version = data.get("version") if isinstance(data, dict) else ""
+        return str(version).strip() if isinstance(version, str) else ""
+    except Exception:
+        return ""
 
 
 def _parse_skill_frontmatter(content: str) -> dict:

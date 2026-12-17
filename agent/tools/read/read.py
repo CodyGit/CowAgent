@@ -183,6 +183,14 @@ class Read(BaseTool):
         # Resolve path
         absolute_path = self._resolve_path(path)
 
+        try:
+            from agent.flow.protect import DENIED_FLOW_MESSAGE, is_protected_path
+
+            if is_protected_path(absolute_path):
+                return ToolResult.fail(DENIED_FLOW_MESSAGE)
+        except Exception:
+            pass
+
         # Reached only once the path already missed, so nothing that resolves
         # today changes: a "knowledge/..." miss is retried under the shared
         # root before giving up. Runs ahead of the credential check below so

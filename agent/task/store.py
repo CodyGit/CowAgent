@@ -40,6 +40,16 @@ SOURCE_CHAT = "chat"
 SOURCE_SCHEDULE = "schedule"
 # Split off by another task's run, one per item it found (see ``parent_id``).
 SOURCE_TASK = "task"
+# A controlled flow skill execution.
+SOURCE_FLOW = "flow"
+
+# Flow task terminal reasons stored in tasks.error_kind.
+ERROR_FLOW_REJECTED = "flow_rejected"
+ERROR_FLOW_TIMEOUT = "flow_timeout"
+ERROR_FLOW_WITHDRAWN = "flow_withdrawn"
+ERROR_FLOW_SUPERSEDED = "flow_superseded"
+ERROR_FLOW_CANCELLED = "flow_cancelled"
+ERROR_FLOW_EXEC_TIMEOUT = "flow_exec_timeout"
 
 NOTIFY_LEVELS = ("all", "action_only", "silent")
 
@@ -53,6 +63,7 @@ PENDING = "pending"
 APPROVED = "approved"
 REJECTED = "rejected"
 EXPIRED = "expired"
+WITHDRAWN = "withdrawn"
 
 TASK_SESSION_PREFIX = "task_"
 
@@ -117,6 +128,25 @@ _SCHEMA = (
     "CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status)",
     "CREATE INDEX IF NOT EXISTS idx_approvals_task ON approvals(task_id)",
     "CREATE INDEX IF NOT EXISTS idx_approvals_session ON approvals(session_id)",
+    """
+    CREATE TABLE IF NOT EXISTS flow_runs (
+        task_id INTEGER PRIMARY KEY,
+        flow_id TEXT NOT NULL DEFAULT '',
+        skill_version TEXT NOT NULL DEFAULT '',
+        initiator TEXT NOT NULL DEFAULT '',
+        params_digest TEXT NOT NULL DEFAULT '',
+        params_encrypted TEXT NOT NULL DEFAULT '',
+        params_summary TEXT NOT NULL DEFAULT '[]',
+        log_dir TEXT NOT NULL DEFAULT '',
+        exit_code INTEGER NOT NULL DEFAULT 0,
+        error TEXT NOT NULL DEFAULT '',
+        created_at REAL NOT NULL DEFAULT 0,
+        started_at REAL NOT NULL DEFAULT 0,
+        finished_at REAL NOT NULL DEFAULT 0
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_flow_runs_digest ON flow_runs(params_digest)",
+    "CREATE INDEX IF NOT EXISTS idx_flow_runs_flow ON flow_runs(flow_id)",
 )
 
 # Columns added after the first release, as (table, column, spec); each is
@@ -146,6 +176,10 @@ _ADDED_COLUMNS: tuple = (
     # with what it needs to do so as JSON.
     ("approvals", "kind", "TEXT NOT NULL DEFAULT ''"),
     ("approvals", "payload", "TEXT NOT NULL DEFAULT '{}'"),
+    ("approvals", "expires_at", "REAL NOT NULL DEFAULT 0"),
+    ("approvals", "decided_by", "TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "flow_id", "TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "flow_version", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Indexes on added columns, created once the columns exist.
@@ -158,7 +192,7 @@ _TASK_FIELDS = (
     "agent_id", "title", "prompt", "status", "source", "schedule_id",
     "origin", "session_id", "checkpoints", "notify_level", "pending_input",
     "pending_display", "result", "error", "error_kind", "run_count", "created_at", "updated_at",
-    "started_at", "finished_at",
+    "started_at", "finished_at", "flow_id", "flow_version",
 )
 
 
@@ -341,7 +375,8 @@ class TaskStore:
         return found
 
     @staticmethod
-    def _task_filter(statuses, agent_id, source, schedule_id=None, finished_after=None):
+    def _task_filter(statuses, agent_id, source, schedule_id=None, finished_after=None,
+                     flow_id=None):
         clauses, params = [], []
         if finished_after:
             clauses.append("finished_at >= ?")
@@ -359,6 +394,9 @@ class TaskStore:
         if schedule_id:
             clauses.append("schedule_id = ?")
             params.append(str(schedule_id))
+        if flow_id:
+            clauses.append("flow_id = ?")
+            params.append(str(flow_id))
         return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
     def list_tasks(
@@ -371,10 +409,11 @@ class TaskStore:
         before: Optional[Tuple[float, int]] = None,
         finished_after: Optional[float] = None,
         schedule_id: Optional[str] = None,
+        flow_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Most recently updated first. ``before`` (an ``updated_at, id`` pair from
         the last row seen) pages without the gaps an offset leaves when rows move."""
-        where, params = self._task_filter(statuses, agent_id, source, schedule_id, finished_after)
+        where, params = self._task_filter(statuses, agent_id, source, schedule_id, finished_after, flow_id)
         if before is not None:
             where += (" AND " if where else " WHERE ") + "(updated_at < ? OR (updated_at = ? AND id < ?))"
             params.extend([float(before[0]), float(before[0]), int(before[1])])
@@ -412,8 +451,9 @@ class TaskStore:
         source: Optional[str] = None,
         schedule_id: Optional[str] = None,
         finished_after: Optional[float] = None,
+        flow_id: Optional[str] = None,
     ) -> int:
-        where, params = self._task_filter(statuses, agent_id, source, schedule_id, finished_after)
+        where, params = self._task_filter(statuses, agent_id, source, schedule_id, finished_after, flow_id)
         with self._lock:
             conn = self._connect()
             try:
@@ -739,6 +779,7 @@ class TaskStore:
         note_hint: str = "",
         kind: str = "",
         payload: Optional[dict] = None,
+        expires_at: float = 0,
     ) -> Dict[str, Any]:
         """Open an approval, or return the pending one asking the same thing.
 
@@ -762,8 +803,9 @@ class TaskStore:
                 cur = conn.execute(
                     """
                     INSERT INTO approvals (task_id, agent_id, session_id, origin, label, summary,
-                                           options, note_hint, kind, payload, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                           options, note_hint, kind, payload, status, created_at,
+                                           expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         int(task_id or 0), agent_id or "", session_id or "",
@@ -771,7 +813,7 @@ class TaskStore:
                         label or "", summary or "",
                         json.dumps(list(options or []), ensure_ascii=False), note_hint or "",
                         kind or "", json.dumps(payload or {}, ensure_ascii=False),
-                        PENDING, now,
+                        PENDING, now, float(expires_at or 0),
                     ),
                 )
                 conn.commit()
@@ -865,6 +907,7 @@ class TaskStore:
         note: str = "",
         via: str = "",
         choice: str = "",
+        decided_by: str = "",
     ) -> bool:
         """Settle a pending approval. False when someone already settled it."""
         with self._lock:
@@ -873,10 +916,11 @@ class TaskStore:
                 cur = conn.execute(
                     """
                     UPDATE approvals SET status = ?, decision_note = ?, decided_via = ?, choice = ?,
-                                         decided_at = ?
+                                         decided_by = ?, decided_at = ?
                     WHERE id = ? AND status = ?
                     """,
-                    (status, note or "", via or "", choice or "", time.time(), int(approval_id), PENDING),
+                    (status, note or "", via or "", choice or "", decided_by or "", time.time(),
+                     int(approval_id), PENDING),
                 )
                 conn.commit()
                 return cur.rowcount > 0
@@ -961,6 +1005,199 @@ class TaskStore:
             finally:
                 conn.close()
         return self._approval_row(row)
+
+    # ------------------------------------------------------------------
+    # Flow tasks and locked parameters
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _flow_run_row(row: Optional[sqlite3.Row]) -> Optional[Dict[str, Any]]:
+        if row is None:
+            return None
+        run = dict(row)
+        try:
+            summary = json.loads(run.get("params_summary") or "[]")
+        except Exception:
+            summary = []
+        run["params_summary"] = summary if isinstance(summary, list) else []
+        return run
+
+    def create_flow_task(
+        self,
+        title: str,
+        agent_id: str,
+        origin: Optional[dict],
+        flow_id: str,
+        flow_version: str,
+        initiator: str,
+        params_digest: str,
+        params_encrypted: str,
+        params_summary: List[Dict[str, str]],
+        status: str = QUEUED,
+        parent_id: int = 0,
+        session_id: str = "",
+        notify_level: str = "all",
+    ) -> Dict[str, Any]:
+        """Create a flow task and its locked-parameter row in one transaction.
+
+        A duplicate is an active (queued/running/waiting/stopping) flow task
+        with the same digest. Returns the existing task with ``deduped`` set.
+        No table constraint is used; the transaction serialises the check.
+        """
+        now = time.time()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT t.id FROM flow_runs r JOIN tasks t ON t.id = r.task_id "
+                    "WHERE r.params_digest = ? AND t.status IN (?, ?, ?, ?) "
+                    "ORDER BY t.id DESC LIMIT 1",
+                    (params_digest, QUEUED, RUNNING, WAITING, STOPPING),
+                ).fetchone()
+                if row is not None:
+                    conn.rollback()
+                    existing = self.get_task(row["id"])
+                    existing["deduped"] = True
+                    return existing
+                cur = conn.execute(
+                    """
+                    INSERT INTO tasks (agent_id, title, prompt, status, source, origin,
+                                       notify_level, parent_id, flow_id, flow_version,
+                                       created_at, updated_at)
+                    VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (agent_id or "", (title or "").strip(), status, SOURCE_FLOW,
+                     json.dumps(origin or {}, ensure_ascii=False), notify_level,
+                     int(parent_id or 0), flow_id, flow_version, now, now),
+                )
+                task_id = cur.lastrowid
+                conn.execute(
+                    "UPDATE tasks SET session_id = ? WHERE id = ?",
+                    (session_id or task_session_id(task_id), task_id),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO flow_runs (task_id, flow_id, skill_version, initiator,
+                                           params_digest, params_encrypted, params_summary,
+                                           created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (task_id, flow_id, flow_version, initiator, params_digest,
+                     params_encrypted, json.dumps(list(params_summary or []), ensure_ascii=False), now),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return self.get_task(task_id)
+
+    def get_flow_run(self, task_id: int) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT * FROM flow_runs WHERE task_id = ?", (int(task_id),)).fetchone()
+            finally:
+                conn.close()
+        return self._flow_run_row(row)
+
+    def update_flow_run(self, task_id: int, **fields) -> bool:
+        allowed = {"params_encrypted", "params_summary", "log_dir", "exit_code",
+                   "error", "started_at", "finished_at"}
+        fields = {k: v for k, v in fields.items() if k in allowed}
+        if not fields:
+            return False
+        if "params_summary" in fields and not isinstance(fields["params_summary"], str):
+            fields["params_summary"] = json.dumps(fields["params_summary"] or [], ensure_ascii=False)
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(f"UPDATE flow_runs SET {sets} WHERE task_id = ?",
+                                   (*fields.values(), int(task_id)))
+                conn.commit()
+                return cur.rowcount > 0
+            finally:
+                conn.close()
+
+    def clear_flow_params(self, task_id: int) -> None:
+        self.update_flow_run(task_id, params_encrypted="")
+
+    def list_flow_tasks(self, flow_id: Optional[str] = None,
+                        statuses: Optional[Iterable[str]] = None,
+                        initiator: Optional[str] = None,
+                        limit: int = 200) -> List[Dict[str, Any]]:
+        clauses = ["t.source = ?"]
+        params: List[Any] = [SOURCE_FLOW]
+        if flow_id:
+            clauses.append("t.flow_id = ?")
+            params.append(flow_id)
+        if initiator:
+            clauses.append("r.initiator = ?")
+            params.append(initiator)
+        if statuses:
+            status_list = list(statuses)
+            clauses.append(f"t.status IN ({','.join('?' * len(status_list))})")
+            params.extend(status_list)
+        sql = (
+            "SELECT t.*, r.initiator AS flow_initiator, r.flow_id AS run_flow_id, "
+            "r.skill_version AS run_skill_version, r.params_digest AS flow_params_digest, "
+            "r.log_dir AS flow_log_dir, r.exit_code AS flow_exit_code "
+            "FROM tasks t JOIN flow_runs r ON r.task_id = t.id "
+            f"WHERE {' AND '.join(clauses)} ORDER BY t.updated_at DESC, t.id DESC LIMIT ?"
+        )
+        params.append(max(1, int(limit)))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(sql, params).fetchall()
+            finally:
+                conn.close()
+        return [self._task_row(r) for r in rows]
+
+    def list_due_flow_approvals(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
+        now = time.time() if now is None else float(now)
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT * FROM approvals WHERE kind = ? AND status = ? "
+                    "AND expires_at > 0 AND expires_at <= ? ORDER BY id",
+                    ("flow", PENDING, now),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [self._approval_row(r) for r in rows]
+
+    def cancel_flow_task_state(self, task_id: int, error_kind: str,
+                               error: str = "", status: str = CANCELLED) -> bool:
+        """Cancel an open flow task, close its approvals and forget secrets."""
+        now = time.time()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT status FROM tasks WHERE id = ?", (int(task_id),)).fetchone()
+                if row is None:
+                    conn.rollback()
+                    return False
+                active = (QUEUED, RUNNING, WAITING, STOPPING)
+                changed = row["status"] in active
+                if changed:
+                    conn.execute(
+                        "UPDATE tasks SET status = ?, error = ?, error_kind = ?, "
+                        "finished_at = ?, updated_at = ? WHERE id = ?",
+                        (status, (error or "")[:2000], (error_kind or "")[:40], now, now, int(task_id)),
+                    )
+                conn.execute(
+                    "UPDATE approvals SET status = ?, decided_at = ? WHERE task_id = ? AND status = ?",
+                    (EXPIRED, now, int(task_id), PENDING),
+                )
+                conn.execute("UPDATE flow_runs SET params_encrypted = '', finished_at = ? WHERE task_id = ?",
+                             (now, int(task_id)))
+                conn.commit()
+                return changed
+            finally:
+                conn.close()
 
 
 _store: Optional[TaskStore] = None

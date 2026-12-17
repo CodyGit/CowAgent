@@ -283,6 +283,14 @@ class TaskTool(BaseTool):
         agent = self.context
         origin = origin_from_context(context)
         origin["by_admin"] = is_admin_turn(context)
+        try:
+            from agent.flow.identity import identity_from_context
+
+            identity = identity_from_context(context)
+            if identity:
+                origin["flow_identity"] = identity
+        except Exception:
+            pass
         # The task runs in its own session, which has no prefs: without this it
         # would get the global mode, possibly more than this conversation has.
         if getattr(agent, "permission_mode", None):

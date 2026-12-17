@@ -66,8 +66,19 @@ function boardStatusText(task) {
         if (!task._approvals) return t('board_lane_waiting');
         return t(boardTaskStopped(task) ? 'board_status_stopped' : 'board_wait_approval');
     }
+    if (task.status === 'cancelled' && task.error_kind && BOARD_FLOW_CANCEL_LABELS[task.error_kind]) {
+        return t(BOARD_FLOW_CANCEL_LABELS[task.error_kind]);
+    }
     return t((BOARD_STATUS_META[task.status] || BOARD_STATUS_META.queued).label);
 }
+
+const BOARD_FLOW_CANCEL_LABELS = {
+    flow_rejected: 'board_status_flow_rejected',
+    flow_timeout: 'board_status_flow_timeout',
+    flow_withdrawn: 'board_status_flow_withdrawn',
+    flow_superseded: 'board_status_flow_superseded',
+    flow_cancelled: 'board_status_flow_cancelled',
+};
 
 function setBoardDetailIcon(meta, icon) {
     const el = boardDetailEl('icon');
@@ -939,6 +950,9 @@ function boardDescOrigin(task) {
     if (task.source === 'task' && task.parent_id) {
         return t('task_desc_from_task').replace('{id}', String(task.parent_id));
     }
+    if (task.source === 'flow') {
+        return t('task_desc_from_flow');
+    }
     return t(task.source === 'schedule' ? 'task_desc_from_schedule' : 'task_desc_from_manual');
 }
 
@@ -960,7 +974,25 @@ function renderBoardDetailPost(task) {
     if (post.dataset.key === key) return;
     post.dataset.key = key;
     const meta = [boardDescOrigin(task), new Date(task.created_at * 1000).toLocaleString()];
+    const flow = task.source === 'flow' && task.flow ? task.flow : null;
+    const flowParams = flow ? (flow.params_summary || []).map(item =>
+        `<div class="bd-fact"><div class="bd-meta-label">${escapeHtml(item.label || '')}</div><div class="bd-meta-value">${escapeHtml(item.value || '')}</div></div>`).join('') : '';
+    const flowBlock = flow ? `
+        <section class="td-desc" data-flow-detail>
+            <div class="td-desc-head">
+                <span class="td-desc-title">${escapeHtml(t('flow_detail_title'))}</span>
+                <span class="td-desc-meta">${escapeHtml(flow.flow_id || '')} · v${escapeHtml(flow.skill_version || '')}</span>
+            </div>
+            <div class="bd-facts">
+                <div class="bd-fact"><div class="bd-meta-label">${escapeHtml(t('flow_detail_initiator'))}</div><div class="bd-meta-value">${escapeHtml(flow.initiator || '')}</div></div>
+                ${flow.approver ? `<div class="bd-fact"><div class="bd-meta-label">${escapeHtml(t('flow_detail_approver'))}</div><div class="bd-meta-value">${escapeHtml(flow.approver)}</div></div>` : ''}
+                ${flowParams}
+            </div>
+            ${flow.stdout ? `<div class="bd-meta-label">${escapeHtml(t('flow_detail_stdout'))}</div><pre class="msg-content">${escapeHtml(flow.stdout)}</pre>` : ''}
+            ${flow.stderr ? `<div class="bd-meta-label">${escapeHtml(t('flow_detail_stderr'))}</div><pre class="msg-content">${escapeHtml(flow.stderr)}</pre>` : ''}
+        </section>` : '';
     post.innerHTML = `
+        ${flowBlock}
         <section class="td-desc">
             <div class="td-desc-head">
                 <span class="td-desc-title">${escapeHtml(t('task_desc_title'))}</span>

@@ -161,6 +161,7 @@ const BOARD_SOURCES = {
     chat:     ['fa-comment-dots', 'board_source_chat'],
     schedule: ['fa-clock', 'board_source_schedule'],
     task:     ['fa-sitemap', 'board_source_task'],
+    flow:     ['fa-diagram-project', 'board_source_flow'],
 };
 
 function boardSourceChip(task) {
