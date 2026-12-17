@@ -351,6 +351,7 @@ class Agent:
             except Exception:
                 lang = "zh"
             builder = PromptBuilder(workspace_dir=self.workspace_dir or "", language=lang)
+            runtime_info = self._runtime_info_for_prompt()
             full = builder.build(
                 # Same list the model is offered this turn: describing a tool
                 # in the prompt that is not in the schema invites it to call
@@ -359,7 +360,7 @@ class Agent:
                 context_files=context_files,
                 skill_manager=self.skill_manager,
                 memory_manager=self.memory_manager,
-                runtime_info=self.runtime_info,
+                runtime_info=runtime_info,
                 project_dir=self.project_dir,
                 permission_mode=self.effective_permission_mode(),
             )
@@ -371,6 +372,27 @@ class Agent:
             if self.extra_system_suffix:
                 return f"{self.system_prompt}\n\n{self.extra_system_suffix}"
             return self.system_prompt
+
+    def _runtime_info_for_prompt(self):
+        """Return runtime info with the channel of this turn, not the global config.
+
+        A single Agent can be reached through several channel instances (e.g. a
+        DingTalk bot and a WeCom bot). The runtime section must name the channel
+        this turn came through, otherwise the model is told the wrong channel.
+        """
+        runtime_info = self.runtime_info
+        if not runtime_info:
+            return runtime_info
+        try:
+            context = getattr(self, "_current_context", None)
+            if context is not None:
+                channel = str(context.get("channel_type") or "").strip()
+                if channel and channel not in ("agent", "openai_api", "task"):
+                    runtime_info = dict(runtime_info)
+                    runtime_info["channel"] = channel
+        except Exception as e:
+            logger.debug(f"Could not resolve per-turn channel: {e}")
+        return runtime_info
 
     def refresh_skills(self):
         """Refresh the loaded skills."""
