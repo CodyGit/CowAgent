@@ -119,19 +119,17 @@ def _load_bound_flow(agent, flow_name: str) -> fc.Flow:
 
 def load_flow_for_agent(agent_id: str, flow_id: str) -> fc.Flow:
     manager = _skill_manager(agent_id=agent_id)
-    entry = manager.get_skill(flow_id)
-    base_dir = entry.skill.base_dir if entry is not None else None
-    if not base_dir:
-        # Agent 自有目录或公共目录中按名称定位一次。
-        from common import state_dir
-
-        candidate = os.path.join(str(state_dir.skills_dir()), flow_id)
-        if os.path.isdir(candidate):
-            base_dir = candidate
-    if not base_dir:
-        raise FlowError(f"流程不存在: {flow_id}")
+    target = None
+    for entry in _bound_entries(manager):
+        if entry.skill.name == flow_id:
+            target = entry
+            break
+    if target is None:
+        raise FlowError(f"流程不存在或未绑定到当前数字员工: {flow_id}")
     try:
-        return fc.load_flow(flow_id, base_dir)
+        flow = fc.load_flow(flow_id, target.skill.base_dir)
+        _check_version(manager, flow_id, flow)
+        return flow
     except fc.FlowConfigError as e:
         raise FlowError(f"流程配置错误: {e}") from e
 

@@ -349,6 +349,56 @@ def test_path_protection_and_sync(store, skill_root, monkeypatch, tmp_path):
     assert not (ws / "skills" / "reset" / "scripts").exists()
 
 
+def test_load_flow_for_agent_enforces_agent_binding(skill_root, monkeypatch):
+    _write_flow(skill_root, name="allowed")
+    _write_flow(skill_root, name="other")
+    allowed = SimpleNamespace(skill=SimpleNamespace(name="allowed", base_dir=str(skill_root / "allowed")))
+    other = SimpleNamespace(skill=SimpleNamespace(name="other", base_dir=str(skill_root / "other")))
+
+    class SelectedManager(FakeManager):
+        def filter_skills(self):
+            return [allowed]
+
+    monkeypatch.setattr(
+        flow_service, "_skill_manager",
+        lambda agent=None, agent_id="": SelectedManager([allowed, other]),
+    )
+
+    flow = flow_service.load_flow_for_agent("agent1", "allowed")
+    assert flow.skill_name == "allowed"
+    with pytest.raises(flow_service.FlowError):
+        flow_service.load_flow_for_agent("agent1", "other")
+
+
+def test_build_skill_manager_reads_selection_from_workspace_dir(tmp_path, monkeypatch):
+    from agent.registry import AgentProfile, AgentRegistry, set_agent_registry
+    from agent.skills.manager import build_skill_manager
+
+    primary = tmp_path / "primary"
+    research = tmp_path / "research"
+    for name in ("picked", "unpicked"):
+        skill = research / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Does {name}.\n---\n\nSteps.\n",
+            encoding="utf-8",
+        )
+    registry = AgentRegistry(
+        [
+            AgentProfile("primary", "Primary", str(primary)),
+            AgentProfile("research", "Research", str(research), skills=("picked",)),
+        ],
+        default_agent_id="primary",
+    )
+    set_agent_registry(registry)
+    try:
+        manager = build_skill_manager(workspace_dir=str(research))
+        names = [entry.skill.name for entry in manager.filter_skills()]
+        assert names == ["picked"]
+    finally:
+        set_agent_registry(None)
+
+
 def test_flow_tool_list_run_query(store, skill_root, patched_load, monkeypatch):
     from agent.tools.flow.flow_tool import FlowTool
     from agent.tools.base_tool import ToolResult
