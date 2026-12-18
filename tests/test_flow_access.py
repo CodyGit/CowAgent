@@ -168,6 +168,22 @@ def test_identity_resolution():
     assert fid.identity_from_context(_context("ou_1")) == "feishu:ou_1"
     assert fid.identity_from_context({"channel_type": "weixin", "access": SimpleNamespace(channel_type="weixin", sender_id="wx1")}) == "weixin:wx1"
     assert fid.identity_from_context({"is_task": True, "channel_type": "task"}) is None
+    # 钉钉私聊会话 ID 不能当作用户身份，优先使用 sender_staff_id
+    dingtalk_ctx = {
+        "channel_type": "dingtalk",
+        "access": SimpleNamespace(channel_type="dingtalk", sender_id="cid_conv"),
+        "msg": SimpleNamespace(other_user_id="cid_conv", from_user_id="cid_conv",
+                               sender_staff_id="staff_0626"),
+    }
+    assert fid.identity_from_context(dingtalk_ctx) == "dingtalk:staff_0626"
+    # access.user_id 是统一的渠道用户 ID，优先于路由 sender_id
+    access_ctx = {
+        "channel_type": "dingtalk",
+        "access": SimpleNamespace(channel_type="dingtalk", sender_id="$:LWCP_v1:$abc",
+                                  user_id="0626081110775803"),
+        "msg": SimpleNamespace(from_user_id="$:LWCP_v1:$abc", sender_staff_id="0626081110775803"),
+    }
+    assert fid.identity_from_context(access_ctx) == "dingtalk:0626081110775803"
 
 
 def test_run_requires_approval_stores_encrypted_and_deduplicates(store, skill_root, patched_load, monkeypatch):

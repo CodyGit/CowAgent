@@ -1131,6 +1131,9 @@ def _build_runtime_section(runtime_info: Dict[str, Any], language: str) -> List[
     # Only add channel if it's not the default "web"
     if runtime_info.get("channel") and runtime_info.get("channel") != "web":
         runtime_parts.append(f"{channel_label}={runtime_info['channel']}")
+    if runtime_info.get("user_identity"):
+        user_label = "user" if is_en else "当前用户"
+        runtime_parts.append(f"{user_label}={runtime_info['user_identity']}")
 
     if runtime_parts:
         lines.append(("Runtime: " if is_en else "运行时: ") + " | ".join(runtime_parts))

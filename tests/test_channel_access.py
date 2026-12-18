@@ -385,6 +385,32 @@ def test_the_directory_spans_channels_and_guest_pages(env):
     assert [c["id"] for c in contacts.directory(query="D1")] == ["d1"]
 
 
+def test_dingtalk_uses_staff_id_as_channel_user_id(env):
+    msg = SimpleNamespace(
+        from_user_id="$:LWCP_v1:$abc", from_user_nickname=None,
+        actual_user_id=None, sender_nickname="张三",
+        sender_staff_id="0626081110775803", is_group=False,
+    )
+    ctx = _ctx("hi", sender="$:LWCP_v1:$abc", channel_type="dingtalk",
+               instance="dingtalk-1e6a1c331c", msg=msg)
+    access = contacts.resolve(ctx)
+    assert access.sender_id == "$:LWCP_v1:$abc"
+    assert access.user_id == "0626081110775803"
+
+    row = store.get_contact("dingtalk-1e6a1c331c", "$:LWCP_v1:$abc")
+    assert row["user_id"] == "0626081110775803" and row["name"] == "张三"
+
+    view = contacts.directory()[0]
+    assert view["id"] == "0626081110775803"
+    assert view["name"] == "张三"
+    assert view["external_id"] == "$:LWCP_v1:$abc"
+    assert [c["id"] for c in contacts.directory(query="062608")] == ["0626081110775803"]
+    assert [c["id"] for c in contacts.directory(query="张三")] == ["0626081110775803"]
+
+    contacts.set_admin("dingtalk", "dingtalk-1e6a1c331c", "0626081110775803", True)
+    assert contacts.resolve(ctx).role == contacts.ADMIN
+
+
 def test_the_console_lists_contacts_with_guest_pages(env):
     from channel.web.api.channels import ChannelsHandler
     contacts.resolve(_ctx("hi", sender="u1", name="Alice"))

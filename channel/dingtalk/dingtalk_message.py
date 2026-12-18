@@ -69,6 +69,7 @@ class DingTalkMessage(ChatMessage):
         self.message_type = event.message_type
         self.incoming_message = event
         self.sender_staff_id = event.sender_staff_id
+        self.channel_user_id = str(event.sender_staff_id or event.sender_id or "").strip()
         self.other_user_id = event.conversation_id
         self.create_time = event.create_at
         self.image_content = event.image_content

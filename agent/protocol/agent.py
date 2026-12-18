@@ -390,6 +390,12 @@ class Agent:
                 if channel and channel not in ("agent", "openai_api", "task"):
                     runtime_info = dict(runtime_info)
                     runtime_info["channel"] = channel
+                from agent.flow.identity import identity_from_context
+
+                identity = identity_from_context(context)
+                if identity:
+                    runtime_info = dict(runtime_info)
+                    runtime_info["user_identity"] = identity
         except Exception as e:
             logger.debug(f"Could not resolve per-turn channel: {e}")
         return runtime_info
