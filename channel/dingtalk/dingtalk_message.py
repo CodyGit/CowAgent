@@ -182,14 +182,17 @@ class DingTalkMessage(ChatMessage):
             self.content = None
             logger.warning(f"[DingTalk] unsupported message type: {self.message_type}")
 
+        identity_id = event.sender_staff_id or event.sender_id
         if self.is_group:
             self.from_user_id = event.conversation_id
-            self.actual_user_id = event.sender_id
+            self.actual_user_id = identity_id
             self.is_at = True
         else:
-            self.from_user_id = event.sender_id
-            self.actual_user_id = event.sender_id
+            self.from_user_id = identity_id
+            self.actual_user_id = identity_id
         self.sender_nickname = getattr(event, "sender_nick", None) or ""
+        self.from_user_nickname = self.sender_nickname
+        self.actual_user_nickname = self.sender_nickname
         self.to_user_id = event.chatbot_user_id
         self.other_user_nickname = event.conversation_title
 

@@ -98,6 +98,7 @@ class FakeEvent:
         self.sender_staff_id = kwargs.get("sender_staff_id", "staff-1")
         self.chatbot_user_id = kwargs.get("chatbot_user_id", "bot-1")
         self.conversation_title = kwargs.get("conversation_title", "title")
+        self.sender_nick = kwargs.get("sender_nick", "")
         self.robot_code = kwargs.get("robot_code", "robot-1")
         self.create_at = kwargs.get("create_at", 1_700_000_000_000)
         self.image_content = kwargs.get("image_content")
