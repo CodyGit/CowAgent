@@ -69,7 +69,7 @@ def test_missing_staff_id_does_not_count_as_delivery(channel):
 
 def test_group_delivery_uses_the_conversation(channel):
     _record("bot", "group-sender", group=True)
-    assert store.get_contact("bot", "sender")["user_id"] == "group-sender"
+    assert not store.get_contact("bot", "sender")["user_id"]
     assert _deliver(channel, is_group=True)
     channel.send_group_message.assert_called_once_with("conversation", "Meeting", "robot")
     channel.send_single_message.assert_not_called()

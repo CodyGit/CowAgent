@@ -125,21 +125,17 @@ def sender_of(msg: Any, is_group: bool) -> tuple:
 
 
 def _record(context, channel, channel_type: str, instance_id: str, sender: str, name: str,
-            is_group: bool, user_key: str = "") -> None:
+            is_group: bool) -> None:
     receiver = str(context.get("receiver") or "").strip()
     session_id = str(context.get("session_id") or "").strip()
     msg = context.get("msg")
-    if not user_key:
-        from agent.channel_identity import channel_user_id
-
-        user_key = channel_user_id(channel, channel_type, msg, sender)
     avatar = str(getattr(msg, "actual_user_avatar" if is_group else "from_user_avatar", "") or "").strip()
     try:
         if sender or not is_group:
             row = store.touch_contact(
                 channel_type, instance_id, external_id=sender, name=name, avatar=avatar,
                 receiver="" if is_group else receiver, session_id="" if is_group else session_id,
-                count=True, user_id=user_key,
+                count=True, user_id="" if is_group else _user_id(channel, msg),
             )
             _complete_profile(channel, row)
         if is_group and receiver:
@@ -151,6 +147,15 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
             _complete_profile(channel, row)
     except Exception as e:
         logger.warning(f"[Contacts] Could not record a contact: {e}")
+
+
+def _user_id(channel, msg) -> str:
+    """A channel that addresses proactive private messages by the sender's ID
+    within the organization returns it from ``contact_user_id(msg)``."""
+    lookup = getattr(channel, "contact_user_id", None)
+    if not callable(lookup):
+        return ""
+    return str(lookup(msg) or "").strip()
 
 
 # A channel may look up what its messages leave out: ``contact_profile(id,
@@ -216,12 +221,10 @@ def claim_status(instance_id: str) -> Dict[str, Any]:
         return {"pending": time.time() < claim["expires"], "claimed_by": None}
 
 
-def _try_claim(text: str, channel_type: str, instance_id: str, sender: str, name: str,
-               user_key: str = "") -> Optional[str]:
+def _try_claim(text: str, channel_type: str, instance_id: str, sender: str, name: str) -> Optional[str]:
     match = _CLAIM_RE.match((text or "").strip())
     if not match:
         return None
-    identity_id = user_key or sender
     with _claims_lock:
         claim = _claims.get(instance_id)
         if not claim or claim["claimed_by"] or time.time() >= claim["expires"]:
@@ -232,9 +235,9 @@ def _try_claim(text: str, channel_type: str, instance_id: str, sender: str, name
             if claim["attempts"] >= CLAIM_ATTEMPTS:
                 claim["expires"] = 0
             return i18n.t("认领码无效或已过期。", "This code is invalid or has expired.")
-        claim["claimed_by"] = {"id": identity_id, "name": name}
-    store.set_contact_role(channel_type, instance_id, identity_id, ADMIN, name=name)
-    logger.info(f"[Contacts] {identity_id} bound as an admin of {instance_id}")
+        claim["claimed_by"] = {"id": sender, "name": name}
+    store.set_contact_role(channel_type, instance_id, sender, ADMIN, name=name)
+    logger.info(f"[Contacts] {sender} bound as an admin of {instance_id}")
     return i18n.t("已绑定为管理员。", "You are now an admin of this bot.")
 
 
@@ -383,17 +386,14 @@ def _resolve(context, channel=None) -> Optional[Access]:
     instance_id = str(context.get("instance_id") or channel_type)
     is_group = bool(context.get("isgroup", False))
     sender, name = sender_of(msg, is_group)
-    from agent.channel_identity import channel_user_id
+    _record(context, channel, channel_type, instance_id, sender, name, is_group)
 
-    user_key = channel_user_id(channel, channel_type, msg, sender)
-    _record(context, channel, channel_type, instance_id, sender, name, is_group, user_key)
-
-    base = Access(channel_type=channel_type, instance_id=instance_id, sender_id=sender, user_id=user_key,
-                  is_group=is_group, group_id=str(context.get("receiver") or "") if is_group else "")
+    base = Access(channel_type=channel_type, instance_id=instance_id, sender_id=sender, is_group=is_group,
+                  group_id=str(context.get("receiver") or "") if is_group else "")
     if is_personal(channel_type):
         return _plugin_rewrite(replace(base, role=ADMIN), name, msg)
     if not is_group and isinstance(context.content, str):
-        answer = _try_claim(context.content, channel_type, instance_id, sender, name, user_key)
+        answer = _try_claim(context.content, channel_type, instance_id, sender, name)
         if answer is not None:
             return replace(base, role=ADMIN, reply=answer)
 
@@ -474,7 +474,7 @@ def _plugin_rewrite(access: Access, sender_name: str, msg: Any) -> Access:
         logger.info(f"[Contacts] A plugin made {access.sender_id or 'an unknown sender'} "
                     f"an admin on {access.instance_id}")
     return replace(access, role=role, guest_profile=str(out.get("guest_profile") or ""),
-                   user_id=str(out.get("user_id") or access.user_id))
+                   user_id=str(out.get("user_id") or ""))
 
 
 # --- guest replies -----------------------------------------------------------
@@ -626,11 +626,8 @@ def _seen_iso(ts: float) -> str:
 
 def contact_view(row: Dict[str, Any]) -> Dict[str, Any]:
     personal = is_personal(row["source"]) and row["kind"] == "user"
-    canonical_id = str(row.get("user_id") or row["external_id"]).strip()
     return {
-        "id": canonical_id,
-        "channel_user_id": canonical_id,
-        "external_id": row["external_id"],
+        "id": row["external_id"],
         "kind": row["kind"],
         "channel_type": row["source"],
         "instance_id": row["instance_id"],
@@ -676,8 +673,7 @@ def directory(source: str = "", query: str = "", limit: int = 500) -> List[Dict[
     query = (query or "").strip().lower()
     out = []
     for row in store.list_contacts(source=source, limit=limit):
-        if query and not any(query in str(row.get(k) or "").lower()
-                             for k in ("alias", "name", "external_id", "user_id")):
+        if query and not any(query in str(row.get(k) or "").lower() for k in ("alias", "name", "external_id")):
             continue
         out.append(contact_view(row))
     return out

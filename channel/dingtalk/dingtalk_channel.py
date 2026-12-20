@@ -874,10 +874,6 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
         """A proactive private message is addressed by staff ID, not conversation ID."""
         return getattr(msg, "sender_staff_id", "") or ""
 
-    def channel_user_id(self, msg) -> str:
-        """钉钉渠道用户唯一 ID 使用官方 staff ID。"""
-        return str(getattr(msg, "sender_staff_id", "") or getattr(msg, "channel_user_id", "") or "").strip()
-
     def _scheduled_staff_id(self, receiver, context):
         from agent.guest import store
 

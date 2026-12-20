@@ -716,18 +716,6 @@ def _contact_row(conn: sqlite3.Connection, instance_id: str, kind: str, column: 
     ).fetchone()
 
 
-def _contact_row_any(conn: sqlite3.Connection, instance_id: str, kind: str,
-                     value: str) -> Optional[sqlite3.Row]:
-    """按路由 ID 或渠道用户 ID 查找联系人。"""
-    row = _contact_row(conn, instance_id, kind, "external_id", value)
-    if row is not None:
-        return row
-    return conn.execute(
-        "SELECT * FROM guest_contacts WHERE instance_id = ? AND user_id = ? AND kind = ? ORDER BY id LIMIT 1",
-        (instance_id, value, kind),
-    ).fetchone()
-
-
 def touch_contact(source: str, instance_id: str, *, external_id: str = "", kind: str = "user",
                   name: str = "", avatar: str = "", receiver: str = "", session_id: str = "",
                   count: bool = False, user_id: str = "") -> Optional[Dict[str, Any]]:
@@ -789,7 +777,7 @@ def set_contact_alias(instance_id: str, external_id: str, kind: str, *, alias: s
                       alias_avatar: str) -> Optional[Dict[str, Any]]:
     """The name and avatar the owner gave a contact; empty falls back to the channel's."""
     with _db(write=True) as conn:
-        row = _contact_row_any(conn, instance_id, kind, external_id)
+        row = _contact_row(conn, instance_id, kind, "external_id", external_id)
         if row is None:
             return None
         conn.execute("UPDATE guest_contacts SET alias = ?, alias_avatar = ? WHERE id = ?",
@@ -843,7 +831,7 @@ def set_contact_role(source: str, instance_id: str, external_id: str, role: str,
     external_id = str(external_id or "").strip()
     now = time.time()
     with _db(write=True) as conn:
-        row = _contact_row_any(conn, instance_id, "user", external_id)
+        row = _contact_row(conn, instance_id, "user", "external_id", external_id)
         if row is None:
             cur = conn.execute(
                 "INSERT INTO guest_contacts (source, instance_id, kind, external_id, name, role, first_seen,"

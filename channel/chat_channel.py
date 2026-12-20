@@ -29,10 +29,6 @@ class ChatChannel(Channel):
     name = None  # 登录的用户名
     user_id = None  # 登录的用户id
 
-    def channel_user_id(self, msg) -> str:
-        """渠道用户的唯一 ID；渠道可从消息对象或自身接口实现。"""
-        return str(getattr(msg, "channel_user_id", "") or "").strip()
-
     def __init__(self):
         super().__init__()
         # Instance-level attributes so each channel subclass has its own
@@ -640,26 +636,14 @@ class ChatChannel(Channel):
         try:
             from agent.task.commands import try_handle
             access = context.get("access")
-            msg = context.get("msg")
-            channel_type = context.get("channel_type") or ""
-            sender_id = ""
-            try:
-                from agent.flow.identity import identity_from_context
-
-                identity = identity_from_context(context)
-                prefix = f"{channel_type}:"
-                if identity and channel_type and identity.startswith(prefix):
-                    sender_id = identity[len(prefix):]
-            except Exception:
-                pass
+            sender_id = str(getattr(access, "sender_id", "") or "") if access is not None else ""
             if not sender_id:
-                sender_id = str(getattr(access, "sender_id", "") or "") if access is not None else ""
-            if not sender_id:
+                msg = context.get("msg")
                 sender_id = str(getattr(msg, "other_user_id", "") or getattr(msg, "from_user_id", "")
                                 or getattr(msg, "sender_staff_id", "") or "")
             text = try_handle(
                 context.content,
-                channel_type,
+                context.get("channel_type") or "",
                 str(context.get("receiver") or ""),
                 quoted=str(getattr(context.get("msg"), "quoted_content", "") or ""),
                 sender_id=sender_id,
