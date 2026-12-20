@@ -715,13 +715,13 @@ def _build_knowledge_section(
 
 
 def _build_user_identity_section(user_identity: Dict[str, str], language: str) -> List[str]:
-    """Build the user identity section."""
+    """Build the current speaker's identity section from the channel message."""
     if not user_identity:
         return []
-    
+
     is_en = language == "en"
     lines = [
-        ("## 👤 User identity" if is_en else "## 👤 用户身份"),
+        ("## 👤 Current speaker" if is_en else "## 👤 当前发言人"),
         "",
     ]
 
@@ -729,6 +729,8 @@ def _build_user_identity_section(user_identity: Dict[str, str], language: str) -
         lines.append(f"**{'Name' if is_en else '用户姓名'}**: {user_identity['name']}")
     if user_identity.get("nickname"):
         lines.append(f"**{'Preferred name' if is_en else '称呼'}**: {user_identity['nickname']}")
+    if user_identity.get("user_id"):
+        lines.append(f"**{'User ID' if is_en else '用户 ID'}**: {user_identity['user_id']}")
     if user_identity.get("timezone"):
         lines.append(f"**{'Timezone' if is_en else '时区'}**: {user_identity['timezone']}")
     if user_identity.get("notes"):
@@ -804,7 +806,6 @@ def _build_workspace_section(
                 "The following files are **already auto-loaded** into the system prompt at session start, so you **don't need to read them again with the read tool**:",
                 "",
                 "- ✅ `AGENT.md`: loaded - your persona and soul; follow it strictly. When your name, personality or style changes, proactively `edit` this file",
-                "- ✅ `USER.md`: loaded - the user's identity info. When the user changes how they're addressed, their name, etc., `edit` this file",
                 "- ✅ `RULE.md`: loaded - workspace guide and rules; follow them strictly",
                 "- ✅ `MEMORY.md`: loaded - long-term memory index",
                 "",
@@ -847,7 +848,6 @@ def _build_workspace_section(
                 "以下文件在会话启动时**已经自动加载**到系统提示词中，你**无需再用 read 工具读取**：",
                 "",
                 "- ✅ `AGENT.md`: 已加载 - 你的人格和灵魂设定，请严格遵循。当你的名字、性格或交流风格发生变化时，主动用 `edit` 更新此文件",
-                "- ✅ `USER.md`: 已加载 - 用户的身份信息。当用户修改称呼、姓名等身份信息时，用 `edit` 更新此文件",
                 "- ✅ `RULE.md`: 已加载 - 工作空间使用指南和规则，请严格遵循",
                 "- ✅ `MEMORY.md`: 已加载 - 长期记忆索引",
                 "",
@@ -927,12 +927,12 @@ def _build_project_workspace_section(
     if context_files_loaded:
         if language == "en":
             lines += [
-                "**Files already auto-loaded** (no need to `read` again): `AGENT.md`, `USER.md`, `RULE.md`, `MEMORY.md` (from the system directory).",
+                "**Files already auto-loaded** (no need to `read` again): `AGENT.md`, `RULE.md`, `MEMORY.md` (from the system directory).",
                 "",
             ]
         else:
             lines += [
-                "**已自动加载的文件**（无需再次 `read`）：`AGENT.md`、`USER.md`、`RULE.md`、`MEMORY.md`（来自系统目录）。",
+                "**已自动加载的文件**（无需再次 `read`）：`AGENT.md`、`RULE.md`、`MEMORY.md`（来自系统目录）。",
                 "",
             ]
 

@@ -1163,6 +1163,38 @@ class AgentBridge:
         return strip_address(query, [profile.name, profile.id])
 
     @staticmethod
+    def _speaker_prefix(context) -> str:
+        """Label each group message with the channel sender's name and id."""
+        if context is None or not hasattr(context, "get") or not context.get("isgroup"):
+            return ""
+        if context.get("is_scheduled_task") or context.get("is_task"):
+            return ""
+        msg = context.get("msg")
+        if msg is None:
+            return ""
+        try:
+            from agent.guest.contacts import sender_of
+            sender, name = sender_of(msg, True)
+        except Exception:
+            return ""
+        sender = " ".join(str(sender or "").split())
+        name = " ".join(str(name or "").split())
+        if name and sender and name != sender:
+            label = f"{name}({sender})"
+        else:
+            label = name or sender
+        if not label:
+            return ""
+        return f"[{label}] "
+
+    @staticmethod
+    def _attribute_query(query: str, context) -> str:
+        prefix = AgentBridge._speaker_prefix(context)
+        if not prefix or not query or query.startswith(prefix):
+            return query
+        return prefix + query
+
+    @staticmethod
     def _attribute_to_speaker(messages: list, speaker_agent_id: str) -> list:
         """Tag a guest's turns with who wrote them, for the transcript.
 
@@ -1816,7 +1848,8 @@ class AgentBridge:
             remote_speaker = self._peer_speaker(addressed, resolved_agent_id)
             if remote_speaker is not None:
                 reply = self._speak_on_peer(
-                    query, session_id, resolved_agent_id, remote_speaker,
+                    self._attribute_query(query, context),
+                    session_id, resolved_agent_id, remote_speaker,
                     channel_type=channel_type, show_output_limit_notice=show_output_limit_notice,
                     on_event=context.get("on_event") if context else None,
                 )
@@ -1832,7 +1865,8 @@ class AgentBridge:
                 )
                 if owner_engine is not None:
                     return self._speak_on_peer(
-                        query, session_id, resolved_agent_id, owner_engine,
+                        self._attribute_query(query, context),
+                        session_id, resolved_agent_id, owner_engine,
                         channel_type=(context.get("channel_type") or "") if context else "",
                         on_event=context.get("on_event") if context else None,
                     )
@@ -1874,6 +1908,7 @@ class AgentBridge:
                 if speaker_agent_id != resolved_agent_id
                 else query
             )
+            model_query = self._attribute_query(model_query, context)
 
             # Register a cancel token. Prefer per-turn request_id (web),
             # fall back to session_id (IM channels). The Event is polled by
@@ -1996,7 +2031,8 @@ class AgentBridge:
             # The reply (assistant/tool messages) is appended step by step as
             # the run goes; later writes skip this already-stored user turn.
             pre_persisted = self._pre_persist_user_message(
-                session_id, query, context, clear_history, resolved_agent_id
+                session_id, self._attribute_query(query, context), context, clear_history,
+                resolved_agent_id,
             )
             if pre_persisted:
                 # Retry and edit address the turn by this seq. Announced now, so

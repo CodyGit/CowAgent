@@ -352,17 +352,23 @@ class Agent:
                 lang = "zh"
             builder = PromptBuilder(workspace_dir=self.workspace_dir or "", language=lang)
             runtime_info = self._runtime_info_for_prompt()
+            user_identity = self._user_identity_for_prompt()
             full = builder.build(
                 # Same list the model is offered this turn: describing a tool
                 # in the prompt that is not in the schema invites it to call
                 # something that is not there.
                 tools=[tool for tool in self.tools if is_tool_available(tool)],
                 context_files=context_files,
+                user_identity=user_identity,
                 skill_manager=self.skill_manager,
                 memory_manager=self.memory_manager,
                 runtime_info=runtime_info,
                 project_dir=self.project_dir,
                 permission_mode=self.effective_permission_mode(),
+            )
+            logger.debug(
+                f"[Agent][identity] user_identity={user_identity} "
+                f"prompt_has_section={'当前发言人' in full}"
             )
             if self.extra_system_suffix:
                 full = f"{full}\n\n{self.extra_system_suffix}"
@@ -393,6 +399,26 @@ class Agent:
         except Exception as e:
             logger.debug(f"Could not resolve per-turn channel: {e}")
         return runtime_info
+
+    def _user_identity_for_prompt(self):
+        """Return the current speaker's id and display name from the inbound message."""
+        context = getattr(self, "_current_context", None)
+        if context is None or not hasattr(context, "get"):
+            return None
+        msg = context.get("msg")
+        if msg is None:
+            return None
+        try:
+            from agent.guest.contacts import sender_of
+            sender, name = sender_of(msg, bool(context.get("isgroup", False)))
+        except Exception:
+            return None
+        identity = {}
+        if name:
+            identity["nickname"] = name
+        if sender:
+            identity["user_id"] = sender
+        return identity or None
 
     def refresh_skills(self):
         """Refresh the loaded skills."""

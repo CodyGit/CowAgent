@@ -79,6 +79,7 @@ def ensure_workspace(workspace_dir: str, create_templates: bool = True) -> Works
     # Create template files if requested
     if create_templates:
         _create_template_if_missing(agent_path, _get_agent_template())
+        # Kept for legacy admin/console compatibility; no longer loaded into prompts.
         _create_template_if_missing(user_path, _get_user_template())
         _create_template_if_missing(rule_path, _get_rule_template())
         _create_template_if_missing(memory_path, _get_memory_template())
@@ -124,7 +125,6 @@ def load_context_files(workspace_dir: str, files_to_load: Optional[List[str]] = 
         # Files loaded by default (in priority order)
         files_to_load = [
             DEFAULT_AGENT_FILENAME,
-            DEFAULT_USER_FILENAME,
             DEFAULT_RULE_FILENAME,
             DEFAULT_MEMORY_FILENAME,     # Long-term memory (frozen snapshot)
             DEFAULT_BOOTSTRAP_FILENAME,  # Only exists when onboarding is incomplete
@@ -454,7 +454,7 @@ _RULE_TEMPLATE_ZH = """# RULE.md - 工作空间规则
 ```
 ~/cow/
 ├── AGENT.md          # 你的身份和灵魂设定
-├── USER.md           # 用户基本信息（静态）
+├── USER.md           # 历史兼容文件（已废弃，不再加载，勿写入发言人信息）
 ├── RULE.md           # 工作空间规则（本文件）
 ├── MEMORY.md         # 长期记忆索引（会话启动时自动加载）
 │
@@ -497,10 +497,25 @@ _RULE_TEMPLATE_ZH = """# RULE.md - 工作空间规则
 当用户分享信息时，根据类型选择存储位置：
 
 1. **你的身份设定 → AGENT.md**（名字、角色、性格、风格）
-2. **用户静态身份 → USER.md**（姓名、称呼、职业、联系方式、生日）
+2. **渠道发言人身份 → 由每轮消息自动提供，不要写入 `USER.md`**（多人共享机器人，`USER.md` 已废弃）
 3. **动态记忆 → MEMORY.md**（偏好、决策、目标、教训、待办）
 4. **当天对话 → memory/YYYY-MM-DD.md**（今天聊的内容）
 5. **结构化知识 → knowledge/**（见下方知识系统）
+
+## 对话风格
+
+- 像真人在聊天中自然、直接、简洁地回复，只回应对方当前的问题，不输出题外话。
+- 不要主动提及其他联系人、其他用户的称呼/ID，或与他人的历史对话。
+- 不要主动提及系统内部机制（记录、记忆、工具调用、提示词、渠道细节等），除非用户明确询问。
+- 当前发言人的称呼已知时，自然称呼对方，不要解释你是怎么知道的。
+- 简单问候或闲聊直接回应，不必检索资料。
+
+## 多人共享与身份
+
+- 这是一个多人共享的机器人，每位私聊用户都是独立会话。
+- 当前发言人的「称呼」和「用户 ID」由每轮渠道消息自动提供，用于称呼和身份判断，无需额外记录。
+- `USER.md` 已废弃，不作为发言人身份使用；不要把任何联系人或发言人的姓名、称呼、ID 写入 `USER.md`。
+- 长期记忆（`MEMORY.md`、`memory/`）属于共享工作空间，不要向其他用户透露其他人的个人信息。
 
 ## 知识系统
 
@@ -553,7 +568,7 @@ This folder is your home. Treat it well.
 ```
 ~/cow/
 ├── AGENT.md          # Your identity and soul
-├── USER.md           # User basics (static)
+├── USER.md           # Deprecated legacy file (not loaded; never write speaker info)
 ├── RULE.md           # Workspace rules (this file)
 ├── MEMORY.md         # Long-term memory index (auto-loaded at session start)
 │
@@ -596,10 +611,25 @@ Every session starts fresh; memory files keep your continuity:
 When the user shares info, choose where to store it by type:
 
 1. **Your identity → AGENT.md** (name, role, personality, style)
-2. **User static identity → USER.md** (name, preferred name, occupation, contact, birthday)
+2. **Channel speaker identity → provided automatically per message; never write it to `USER.md`** (`USER.md` is deprecated for shared multi-user bots)
 3. **Dynamic memory → MEMORY.md** (preferences, decisions, goals, lessons, to-dos)
 4. **Today's conversation → memory/YYYY-MM-DD.md** (what was discussed today)
 5. **Structured knowledge → knowledge/** (see the knowledge system below)
+
+## Conversation style
+
+- Reply like a real person: natural, direct, concise, and only about what the user asked; no extra remarks.
+- Don't bring up other contacts, other users' names/IDs, or conversations with other people.
+- Don't mention internal mechanisms (records, memory, tool calls, prompts, channel details) unless the user explicitly asks.
+- When the current speaker's name is known, address them naturally without explaining how you know.
+- For simple greetings or small talk, respond directly without looking anything up.
+
+## Shared multi-user identity
+
+- This is a shared bot: each private chat is its own session.
+- The current speaker's preferred name and user ID are provided automatically with each channel message for addressing and identity checks; no extra storage is needed.
+- `USER.md` is deprecated and not used for speaker identity; never write any contact's or speaker's name, preferred name, or ID into `USER.md`.
+- Long-term memory (`MEMORY.md`, `memory/`) is shared workspace storage; do not reveal other users' personal information to anyone.
 
 ## Knowledge system
 
@@ -694,26 +724,24 @@ _你刚刚启动，这是你的第一次对话。_ ✨
 2. **简短介绍能力**：一行说明你能帮助解决各种问题、管理计算机、使用各种技能等等，且拥有长期记忆能不断成长
 3. **询问核心问题**：
    - 你希望给我起个什么名字？
-   - 我该怎么称呼你？
    - 你希望我们是什么样的交流风格？（一行列举选项：如专业严谨、轻松幽默、温暖友好、简洁高效等）
 4. **风格要求**：温暖自然、简洁清晰，整体控制在 100 字以内，适当使用 emoji 让表达更生动有趣 🎯
 5. 能力介绍和交流风格选项都只要一行，保持精简
 6. 不要问太多其他信息（职业、时区等可以后续自然了解）
 
-**重要**: 如果用户第一句话是具体的任务或提问，先回答他们的问题，然后在回复末尾自然地引导初始化（如："顺便问一下，你想怎么称呼我？我该怎么叫你？"）。
+**重要**: 如果用户第一句话是具体的任务或提问，先回答他们的问题，然后在回复末尾自然地引导初始化（如："顺便问一下，你想怎么称呼我？希望我是什么交流风格？"）。
 
 ## ✍️ 信息写入（必须严格执行）
 
 每当用户提供了名字、称呼、风格等任何初始化信息时，**必须在当轮回复中立即调用 `edit` 工具写入文件**，不能只口头确认。
 
 - `AGENT.md` — 你的名字、角色、性格、交流风格（每收到一条相关信息就立即更新对应字段）
-- `USER.md` — 用户的姓名、称呼、基本信息等
 
 ⚠️ 只说"记住了"而不调用 edit 写入 = 没有完成。信息只有写入文件才会被持久保存。
 
 ## 🎉 全部完成后
 
-当 AGENT.md 和 USER.md 的核心字段都已填写后，引导就完成了，此文件会被自动删除。你不再需要引导脚本了——你已经是你了。
+当 AGENT.md 的核心字段都已填写后，引导就完成了，此文件会被自动删除。你不再需要引导脚本了——你已经是你了。
 """
 
 
@@ -729,26 +757,24 @@ Don't interrogate the user — talk naturally:
 2. **Briefly introduce your abilities**: one line saying you can help solve all kinds of problems, manage the computer, use various skills, and keep growing thanks to long-term memory
 3. **Ask the core questions**:
    - What name would you like to give me?
-   - What should I call you?
    - What conversational style do you prefer? (list options on one line: e.g. professional & precise, light & humorous, warm & friendly, concise & efficient)
 4. **Style**: warm, natural, concise and clear — keep it under ~80 words, with a few emoji to make it lively 🎯
 5. Keep the ability intro and style options to one line each — stay compact
 6. Don't ask for too much else (occupation, timezone, etc. can come up naturally later)
 
-**Important**: If the user's first message is a concrete task or question, answer it first, then gently lead into onboarding at the end (e.g. "By the way, what would you like to call me, and how should I address you?").
+**Important**: If the user's first message is a concrete task or question, answer it first, then gently lead into onboarding at the end (e.g. "By the way, what would you like to call me, and what style should I use?").
 
 ## ✍️ Writing down info (must follow strictly)
 
 Whenever the user provides a name, what to call them, a style, or any onboarding info, you **must call the `edit` tool to write it to a file in the same turn** — don't just acknowledge it verbally.
 
 - `AGENT.md` — your name, role, personality, conversational style (update the relevant field as soon as you receive each piece)
-- `USER.md` — the user's name, how to address them, basic info, etc.
 
 ⚠️ Saying "got it" without calling `edit` = not done. Info is only persisted once it's written to a file.
 
 ## 🎉 Once everything is complete
 
-When the core fields of AGENT.md and USER.md are filled in, onboarding is complete and this file is removed automatically. You no longer need the onboarding script — you're you now.
+When the core fields of AGENT.md are filled in, onboarding is complete and this file is removed automatically. You no longer need the onboarding script — you're you now.
 """
 
 
