@@ -48,6 +48,8 @@ class FlowPermissions:
     approval_required: bool = True
     approval_mode: str = "any"
     approval_timeout: int = 1800
+    #: 仅允许在私聊中发起，群聊中隐藏并拒绝。
+    private_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -292,6 +294,9 @@ def _parse_permissions(raw: Any) -> FlowPermissions:
     timeout = approval_raw.get("timeout_seconds", 1800)
     if not _is_int(timeout) or timeout <= 0:
         raise FlowConfigError("permissions.approval.timeout_seconds 必须是正整数")
+    private_only = raw.get("private_only", False)
+    if not isinstance(private_only, bool):
+        raise FlowConfigError("permissions.private_only 必须是布尔值")
     return FlowPermissions(
         allow=allow,
         deny=deny,
@@ -300,6 +305,7 @@ def _parse_permissions(raw: Any) -> FlowPermissions:
         approval_required=required,
         approval_mode=mode,
         approval_timeout=timeout,
+        private_only=private_only,
     )
 
 

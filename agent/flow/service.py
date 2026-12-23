@@ -53,11 +53,27 @@ def _bound_entries(manager) -> List[Any]:
         return []
 
 
-def list_flows(agent=None) -> Dict[str, List[Dict[str, Any]]]:
+def is_group_context(context) -> bool:
+    """判断当前对话上下文是否来自群聊。"""
+    if context is None:
+        return False
+    try:
+        if bool(context.get("isgroup", False)):
+            return True
+        access = context.get("access")
+        if access is not None and bool(getattr(access, "is_group", False)):
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def list_flows(agent=None, context=None) -> Dict[str, List[Dict[str, Any]]]:
     """返回当前数字员工绑定且校验通过的流程，以及配置错误列表。"""
     manager = _skill_manager(agent)
     flows: List[Dict[str, Any]] = []
     errors: List[Dict[str, str]] = []
+    in_group = is_group_context(context)
     for entry in _bound_entries(manager):
         skill = entry.skill
         base_dir = skill.base_dir
@@ -68,6 +84,8 @@ def list_flows(agent=None) -> Dict[str, List[Dict[str, Any]]]:
             _check_version(manager, skill.name, flow)
         except fc.FlowConfigError as e:
             errors.append({"flow": skill.name, "error": str(e)})
+            continue
+        if in_group and flow.permissions.private_only:
             continue
         flows.append(_flow_public(flow))
     return {"flows": flows, "errors": errors}
@@ -205,6 +223,8 @@ def _resolve_attachments(flow: fc.Flow, params: Dict[str, Any], agent) -> List[s
 
 def run_flow(flow_name: str, raw_params: Any, agent=None, context=None) -> Dict[str, Any]:
     flow = _load_bound_flow(agent, flow_name)
+    if flow.permissions.private_only and is_group_context(context):
+        return {"ok": False, "error": "该流程仅支持在私聊中使用，请在私聊中发起"}
     params, errors = flow.validate_params(raw_params)
     if not errors:
         errors = _resolve_attachments(flow, params, agent)

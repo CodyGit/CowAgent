@@ -133,6 +133,44 @@ def test_flow_config_validation_and_params(tmp_path, skill_root):
         fc.load_flow("badmember", str(skill_root / "badmember"))
 
 
+def test_private_only_flow_in_group_chat(store, skill_root, patched_load, monkeypatch):
+    perms = {
+        "allow": ["feishu:ou_user"],
+        "admins": ["feishu:ou_admin"],
+        "approvers": ["feishu:ou_approver"],
+        "approval": {"required": True, "mode": "any", "timeout_seconds": 1800},
+        "private_only": True,
+    }
+    _write_flow(skill_root, name="secret", perms=perms)
+    flow = fc.load_flow("secret", str(skill_root / "secret"))
+    assert flow.permissions.private_only is True
+    _write_flow(skill_root, name="badprivate", perms={"private_only": "yes"})
+    with pytest.raises(fc.FlowConfigError):
+        fc.load_flow("badprivate", str(skill_root / "badprivate"))
+
+    monkeypatch.setattr("agent.flow.notify.notify_flow_approval", lambda *a, **k: None)
+    monkeypatch.setattr("agent.task.runner.wake_runner", lambda: None)
+    agent = _fake_agent(skill_root, name="secret")
+
+    group_ctx = _context("ou_admin")
+    group_ctx["isgroup"] = True
+    out = flow_service.run_flow("secret", {"target": "a", "reason": "b"}, agent=agent, context=group_ctx)
+    assert not out["ok"] and "私聊" in out["error"]
+    assert store.list_flow_tasks(flow_id="secret") == []
+
+    group_ctx2 = _context("ou_admin")
+    group_ctx2["access"] = SimpleNamespace(channel_type="feishu", sender_id="ou_admin", is_group=True)
+    out2 = flow_service.run_flow("secret", {"target": "a", "reason": "b"}, agent=agent, context=group_ctx2)
+    assert not out2["ok"] and "私聊" in out2["error"]
+
+    assert flow_service.list_flows(agent, context=group_ctx)["flows"] == []
+
+    private_ctx = _context("ou_admin")
+    assert [f["name"] for f in flow_service.list_flows(agent, context=private_ctx)["flows"]] == ["secret"]
+    out3 = flow_service.run_flow("secret", {"target": "a", "reason": "b"}, agent=agent, context=private_ctx)
+    assert out3["ok"] and out3["action"] == "executed"
+
+
 def test_policy_priority():
     flow = fc.Flow(
         skill_name="f", base_dir=".", version="1.0", title="t",

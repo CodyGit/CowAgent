@@ -63,7 +63,7 @@ class FlowTool(BaseTool):
         context = getattr(agent, "_current_context", None)
         try:
             if action == "list":
-                result = service.list_flows(agent)
+                result = service.list_flows(agent, context=context)
                 return ToolResult.success(json.dumps(result, ensure_ascii=False))
             if action == "run":
                 flow_name = str(args.get("flow") or "").strip()
