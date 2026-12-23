@@ -173,6 +173,7 @@ def run_flow_task(task_id: int) -> Dict[str, Any]:
             "approver": approver,
             "approvers": list(payload_approvers or []),
             "output_dir": str(output_dir),
+            "workspace": _agent_workspace(str(task.get("agent_id") or "")),
         },
     }
     secrets = flow.sensitive_values(params)
@@ -340,3 +341,17 @@ def _load_flow(task: dict, flow_id: str) -> fc.Flow:
     from agent.flow.service import load_flow_for_agent
 
     return load_flow_for_agent(str(task.get("agent_id") or ""), flow_id)
+
+
+def _agent_workspace(agent_id: str) -> str:
+    """当前智能体的文件工作空间（``<state root>/workspace``），流程脚本用它保存数据与日志。"""
+    try:
+        from agent.registry import get_agent_registry
+
+        profile = get_agent_registry().get(agent_id or None, require_enabled=False)
+        base = str(getattr(profile, "workspace", "") or "").strip()
+        if base:
+            return os.path.join(os.path.expanduser(base), "workspace")
+    except Exception:
+        pass
+    return ""
