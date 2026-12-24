@@ -85,6 +85,9 @@ def _build_channel(channel_type, multi_instance) -> Channel:
     elif channel_type == const.WECOM_BOT:
         from channel.wecom_bot.wecom_bot_channel import WecomBotChannel
         ch = _fresh(WecomBotChannel) if multi_instance else WecomBotChannel()
+    elif channel_type == const.WECOM_STREAM:
+        from channel.wecom_stream.wecom_stream_channel import WecomStreamChannel
+        ch = WecomStreamChannel()
     elif channel_type == const.QQ:
         from channel.qq.qq_channel import QQChannel
         ch = _fresh(QQChannel) if multi_instance else QQChannel()

@@ -301,6 +301,7 @@ DEFAULT_MODEL = DEEPSEEK_FLASH
 FEISHU = "feishu"
 DINGTALK = "dingtalk"
 WECOM_BOT = "wecom_bot"
+WECOM_STREAM = "wecom_stream"
 QQ = "qq"
 WEIXIN = "weixin"
 WECHAT_KF = "wechat_kf"

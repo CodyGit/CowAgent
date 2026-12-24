@@ -64,6 +64,15 @@ class ChannelsHandler:
                 {"key": "wecom_bot_secret", "label": "Secret", "type": "secret"},
             ],
         }),
+        ("wecom_stream", {
+            "label": {"zh": "企微桌面助手", "en": "WeCom Desktop"},
+            "icon": "fa-desktop",
+            "color": "emerald",
+            "fields": [
+                {"key": "wecom_stream_url", "label": "WebSocket URL", "type": "text", "default": "ws://127.0.0.1:8766"},
+                {"key": "wecom_stream_token", "label": "Token", "type": "secret"},
+            ],
+        }),
         ("qq", {
             "label": {"zh": "QQ 机器人", "en": "QQ Bot"},
             "icon": "fa-comment",

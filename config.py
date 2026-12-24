@@ -231,6 +231,11 @@ available_setting = {
     "wecom_bot_token": "",  # webhook mode: Token configured on the bot's receive-message URL
     "wecom_bot_encoding_aes_key": "",  # webhook mode: EncodingAESKey configured on the bot's receive-message URL
     "wecom_bot_port": 9892,  # webhook mode: local HTTP server port for the receive-message URL
+    # WeCom desktop stream channel (connects to a local wecom-stream-bot WebSocket service)
+    "wecom_stream_url": "ws://127.0.0.1:8766",  # wecom-stream-bot WebSocket service address
+    "wecom_stream_token": "",  # optional token configured in wecom-stream-bot
+    "wecom_stream_send_timeout": 90,  # seconds to wait for one send job to finish
+    "wecom_stream_session_types": ["single", "group", "wechat_contact"],  # conversation types to handle
     # Telegram config
     "telegram_token": "",  # Bot token from @BotFather
     "telegram_proxy": "",  # Optional HTTP/SOCKS5 proxy, e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080 (empty falls back to env vars)
@@ -252,7 +257,7 @@ available_setting = {
     # custom trigger words for chatgpt commands
     "clear_memory_commands": ["#清除记忆"],  # session-reset command; must start with #
     # channel config
-    "channel_type": "",  # channel type; supports running multiple channels at once. Single: "feishu", multiple: "feishu, dingtalk" or ["feishu", "dingtalk"]. Options: web,feishu,dingtalk,wecom_bot,weixin,wechatmp,wechatmp_service,wechatcom_app,wechat_kf,telegram,slack,discord
+    "channel_type": "",  # channel type; supports running multiple channels at once. Single: "feishu", multiple: "feishu, dingtalk" or ["feishu", "dingtalk"]. Options: web,feishu,dingtalk,wecom_bot,wecom_stream,weixin,wechatmp,wechatmp_service,wechatcom_app,wechat_kf,telegram,slack,discord
     "web_console": True,  # whether to auto-start the Web console (on by default). Set False to disable
     "subscribe_msg": "",  # subscribe message; supported by: wechatmp, wechatmp_service, wechatcom_app
     "debug": False,  # whether to enable debug mode; prints more logs when on
