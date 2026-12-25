@@ -121,6 +121,7 @@ _CHANNEL_TYPE_LABELS: Dict[str, str] = {
     const.FEISHU: "飞书",
     const.DINGTALK: "钉钉",
     const.WECOM_BOT: "企微机器人",
+    const.WECOM_STREAM: "企微桌面助手",
     const.WEIXIN: "微信",
     const.QQ: "QQ",
     const.TELEGRAM: "Telegram",

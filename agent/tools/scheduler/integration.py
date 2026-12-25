@@ -1062,6 +1062,8 @@ def _execute_agent_task(
                     context["dingtalk_sender_staff_id"] = sender_staff_id
         elif channel_type == "wecom_bot":
             context["msg"] = None
+        elif channel_type == "wecom_stream":
+            context["msg"] = None
 
         # Use Agent to execute the task
         # Mark this as a scheduled task execution to prevent recursive task creation
@@ -1190,6 +1192,8 @@ def _execute_send_message(
                     logger.debug(f"[Scheduler] DingTalk single chat: sender_staff_id={sender_staff_id}")
         elif channel_type == "wecom_bot":
             context["msg"] = None
+        elif channel_type == "wecom_stream":
+            context["msg"] = None
         elif channel_type == "qq":
             context["msg"] = None
 
@@ -1275,6 +1279,8 @@ def _execute_tool_call(
             context["msg"] = None
         elif channel_type == "wecom_bot":
             context["msg"] = None
+        elif channel_type == "wecom_stream":
+            context["msg"] = None
 
         reply = Reply(ReplyType.TEXT, content)
 
@@ -1347,6 +1353,8 @@ def _execute_skill_call(
             context["receive_id_type"] = "chat_id" if is_group else "open_id"
             context["msg"] = None
         elif channel_type == "wecom_bot":
+            context["msg"] = None
+        elif channel_type == "wecom_stream":
             context["msg"] = None
         # Same marker as _execute_agent_task: the bridge strips the scheduler
         # tool for a scheduled run, so this task cannot create another one, and

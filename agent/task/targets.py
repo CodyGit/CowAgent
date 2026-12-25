@@ -27,7 +27,8 @@ _DELIVERY_FIELDS = ("channel_type", "receiver", "is_group", "session_id", "insta
 # Names the directory records when the channel gives none.
 _GENERIC_NAMES = frozenset({"", "群聊", "用户", "未知", "group", "user", "unknown"})
 _CHANNEL_LABELS_EN = {
-    "feishu": "Feishu", "dingtalk": "DingTalk", "wecom_bot": "WeCom bot", "weixin": "WeChat",
+    "feishu": "Feishu", "dingtalk": "DingTalk", "wecom_bot": "WeCom bot",
+    "wecom_stream": "WeCom Desktop", "weixin": "WeChat",
 }
 
 _names: Dict[str, str] = {}

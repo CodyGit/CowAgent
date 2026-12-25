@@ -101,6 +101,8 @@ def delivery_context(origin: dict, content: str = "") -> Context:
             context["dingtalk_sender_staff_id"] = origin["dingtalk_sender_staff_id"]
     elif channel_type == "wecom_bot":
         context["msg"] = None
+    elif channel_type == "wecom_stream":
+        context["msg"] = None
     return context
 
 
