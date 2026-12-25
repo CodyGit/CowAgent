@@ -525,11 +525,12 @@ def deliver_result(task: Optional[dict], reply=None, attachments=None) -> None:
         else:
             _remember_in_origin(task, result)
             if level == "all" and is_deliverable(origin):
-                if origin.get("channel_type") == "web":
-                    # An open chat shows it live; the stored copy covers the rest.
-                    send_text_to_origin(origin, _web_result_text(task, result))
-                else:
-                    send_text_to_origin(origin, done_text(task, result, quote_hint=can_quote_reply(task)))
+                from agent.flow.ack import delivery_lock
+
+                text = (_web_result_text(task, result) if origin.get("channel_type") == "web"
+                        else done_text(task, result, quote_hint=can_quote_reply(task)))
+                with delivery_lock(origin):
+                    send_text_to_origin(origin, text)
         notify_task_done(task, result)
         if level == "all" and attachments and is_deliverable(origin):
             _deliver_attachments(origin, attachments)

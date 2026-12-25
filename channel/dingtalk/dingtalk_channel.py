@@ -1155,6 +1155,9 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
             if context.get("dingtalk_streamed"):
                 logger.debug("[DingTalk] streaming already delivered text reply, skipping send()")
                 return
+            if not str(reply.content or "").strip():
+                logger.debug("[DingTalk] Empty text reply, nothing to send")
+                return
             logger.info(f"[DingTalk] Sending text message, length={len(reply.content)}")
             # If the streaming card failed (typically missing card permission),
             # the one-shot card API would fail the same way, so use the webhook.

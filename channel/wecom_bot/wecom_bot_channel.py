@@ -912,8 +912,15 @@ class WecomBotChannel(ChatChannel):
 
     def _callback_finalize_text(self, stream_id: str, content: str, append: bool = False):
         with self._callback_lock:
-            state = self._callback_get_or_create_state(stream_id)
-            accumulated = (state["committed"] + state["current"]).strip()
+            state = self._callback_streams.get(stream_id)
+            accumulated = ((state or {}).get("committed", "") + (state or {}).get("current", "")).strip()
+            if not (content or "").strip() and not accumulated:
+                # An empty closing reply (a suppressed flow turn) with nothing
+                # ever streamed: drop the state so the poll reports finished
+                # without pushing an empty message.
+                self._callback_streams.pop(stream_id, None)
+                return
+            state = state if state is not None else self._callback_get_or_create_state(stream_id)
             if append and accumulated:
                 state["committed"] = (accumulated + "\n\n" + (content or "")).strip()
             else:
@@ -1173,7 +1180,17 @@ class WecomBotChannel(ChatChannel):
         if req_id:
             state = self._stream_states.pop(req_id, None)
             if state:
-                final_content = state["committed"] + state["current"] if state["committed"] else content
+                shown = state["committed"] + state["current"]
+                if not (content or "").strip():
+                    if not shown.strip():
+                        # Nothing was ever streamed for this turn (an empty
+                        # closing reply after a flow submission): do not finish
+                        # a stream the user never saw, which would post an
+                        # empty bubble.
+                        return
+                    final_content = shown
+                else:
+                    final_content = shown if state["committed"] else content
                 stream_id = state["stream_id"]
             else:
                 final_content = content

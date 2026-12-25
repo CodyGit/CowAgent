@@ -224,7 +224,10 @@ def notify_approval_pending(approval: dict, task: Optional[dict] = None) -> None
 
 
 def notify_task_failed(task: dict, error: str) -> None:
-    _emit(EVENT_TASK_FAILED, failed_text(task, error, quote_hint=can_quote_reply(task)), task)
+    from agent.flow.ack import delivery_lock
+
+    with delivery_lock((task or {}).get("origin") or {}):
+        _emit(EVENT_TASK_FAILED, failed_text(task, error, quote_hint=can_quote_reply(task)), task)
 
 
 def notify_task_done(task: dict, result: str) -> None:

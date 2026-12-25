@@ -553,6 +553,10 @@ class WebChannel(ChatChannel):
                 # which means no "done" event is ever emitted and the SSE stream
                 # would hang until the 10-min idle timeout. Push a fallback "done"
                 # here so the frontend always gets closure.
+                if data.get("flow_suppressed"):
+                    # A suppressed flow turn closes the stream itself (empty
+                    # reply with done+stream_end); no "no content" notice.
+                    return
                 final_response = data.get("final_response", "")
                 if not final_response or not str(final_response).strip():
                     if streamed_error:

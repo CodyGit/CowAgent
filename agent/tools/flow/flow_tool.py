@@ -24,6 +24,9 @@ class FlowTool(BaseTool):
         "- withdraw：撤回自己待审批的申请，传 approval_id。\n"
         "流程任务由系统异步执行，状态会随时变化。不要凭对话历史推测任务状态；"
         "用户询问任务进展、结果，或你要提到其他任务是否还在运行时，必须先调用 query 查看最新状态。"
+        "run 提交成功后由系统直接向用户反馈（快流程只发送任务结果，慢流程会先发送“已提交…任务 #编号”再发送结果），"
+        "此时本轮不要输出任何内容，也不要再说“已提交查询”“正在执行”或重复结果；"
+        "调用 run 前也不要先输出“好的”“我来查一下”之类的过渡语，直接调用工具。"
         "run 返回只代表本次提交，不代表其他任务仍在执行；没有 query 结果时不要主动列出其他任务。"
         "消息中的 [图片: 路径]、[文件: 路径] 或 URL 可作为 file 类型参数传入，多个附件使用数组。"
     )
@@ -57,6 +60,7 @@ class FlowTool(BaseTool):
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         from agent.flow import service
+        from agent.flow.ack import is_chat_turn
 
         action = str(args.get("action") or "").strip().lower()
         agent = getattr(self, "context", None)
@@ -75,6 +79,24 @@ class FlowTool(BaseTool):
                 outcome = service.run_flow(flow_name, raw_params, agent=agent, context=context)
                 if not outcome.get("ok"):
                     return ToolResult.fail(f"Error: {outcome.get('error') or '流程执行失败'}")
+                if outcome.get("action") == "executed" and is_chat_turn(context):
+                    from agent.flow import ack as flow_ack
+
+                    task = outcome.get("task") or {}
+                    origin = task.get("origin") or {}
+                    if (outcome.get("submit_ack") or flow_ack.ACK_FAST) == flow_ack.ACK_SLOW:
+                        # slow: announce immediately (still state-checked and
+                        # ordered with the result delivery).
+                        flow_ack.ack_task_now(task, origin)
+                    # The task reports its result (and, for slow flows, its
+                    # notice) on its own; this turn says nothing itself.
+                    context["flow_reply_suppressed"] = True
+                    context["flow_ack_text"] = flow_ack.submitted_ack_text(task)
+                    return ToolResult.success(
+                        f"任务 #{task.get('id')} 已创建。系统会直接向用户反馈结果"
+                        "（慢流程会先发送“已提交…任务 #编号”）。"
+                        "本轮不要输出任何内容：不要回复已提交或任务编号，不要调用工具，也不要重复结果。"
+                    )
                 message = outcome.get("message") or "已提交"
                 if outcome.get("action") == "executed":
                     message += "。其他流程任务状态请先用 query 查询，不要凭历史推测。"

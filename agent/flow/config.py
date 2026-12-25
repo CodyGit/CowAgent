@@ -14,6 +14,9 @@ from typing import Any, Dict, List, Optional, Tuple
 FLOW_FILE = "flow.json"
 PARAM_TYPES = ("string", "number", "boolean", "enum", "file")
 SCRIPT_SUFFIXES = (".py", ".sh")
+#: How a submission is acknowledged in the chat (see ``Flow.submit_mode``).
+#: ``fast`` sends only the result; ``slow`` sends a submitted notice then the result.
+SUBMIT_MODES = ("fast", "slow")
 _VERSION_RE = re.compile(r"^\d+\.\d+$")
 _MEMBER_RE = re.compile(r"^[^\s:*?]+:[^\s:*?]+$")
 
@@ -65,6 +68,10 @@ class Flow:
     script_path: str = ""
     script_timeout: int = 60
     permissions: FlowPermissions = field(default_factory=FlowPermissions)
+    #: ``fast``: the task's result/failure notice is the only message; no
+    #: submitted notice is sent.
+    #: ``slow``: acknowledge right on submission; the result follows later.
+    submit_mode: str = "fast"
 
     def validate_params(self, raw: Any) -> Tuple[Dict[str, Any], List[str]]:
         """校验并规范化参数：补默认值、拒绝未知参数和类型不匹配。"""
@@ -309,6 +316,17 @@ def _parse_permissions(raw: Any) -> FlowPermissions:
     )
 
 
+def _parse_submit(raw: Any) -> str:
+    if raw is None:
+        return "fast"
+    if not isinstance(raw, dict):
+        raise FlowConfigError("submit 必须是对象")
+    mode = raw.get("mode", "fast")
+    if mode not in SUBMIT_MODES:
+        raise FlowConfigError(f"submit.mode 只能是 {list(SUBMIT_MODES)} 之一")
+    return mode
+
+
 def _parse_script(raw: Any, base_dir: str) -> Tuple[str, str, int]:
     if not isinstance(raw, dict):
         raise FlowConfigError("executor 必须是对象")
@@ -365,6 +383,7 @@ def load_flow(skill_name: str, base_dir: str) -> Flow:
     summary_fields = _parse_summary_fields(raw.get("summary_fields"), params)
     script, script_path, script_timeout = _parse_script(raw.get("executor"), base_dir)
     permissions = _parse_permissions(raw.get("permissions"))
+    submit_mode = _parse_submit(raw.get("submit"))
 
     return Flow(
         skill_name=skill_name,
@@ -378,6 +397,7 @@ def load_flow(skill_name: str, base_dir: str) -> Flow:
         script_path=script_path,
         script_timeout=script_timeout,
         permissions=permissions,
+        submit_mode=submit_mode,
     )
 
 

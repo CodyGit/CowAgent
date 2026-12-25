@@ -38,6 +38,51 @@ _RUNTIME_SWEEP_INTERVAL_SECONDS = 300
 _EVOLUTION_SCAN_MARGIN_SECONDS = 120
 
 
+def _strip_suppressed_assistant_text(messages: list, placeholder: str = "") -> list:
+    """Replace model text a suppressed flow turn never showed the user.
+
+    Tool calls/results stay so the stored transcript remains valid and matches
+    what actually happened. A text-only reply is replaced by *placeholder*
+    (the submitted-task notice) instead of being deleted: dropping the final
+    assistant message would leave the next user turn adjacent to the
+    tool_result message, which strict providers reject, and would lose the
+    message's extras. Returns copies; the live context is never edited.
+    """
+    cleaned = []
+    for message in messages or []:
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            cleaned.append(message)
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            if message.get("tool_calls"):
+                cleaned.append({**message, "content": ""})
+            elif placeholder:
+                cleaned.append({**message, "content": placeholder})
+            continue
+        if isinstance(content, list):
+            blocks = [
+                b for b in content
+                if not (isinstance(b, dict) and b.get("type") == "text")
+            ]
+            has_tool = any(
+                isinstance(b, dict) and b.get("type") == "tool_use" for b in blocks
+            )
+            if has_tool:
+                if len(blocks) != len(content):
+                    message = {**message, "content": blocks}
+                cleaned.append(message)
+                continue
+            if placeholder:
+                cleaned.append({
+                    **message,
+                    "content": [*blocks, {"type": "text", "text": placeholder}],
+                })
+            continue
+        cleaned.append(message)
+    return cleaned
+
+
 def add_openai_compatible_support(bot_instance):
     """
     Dynamically add OpenAI-compatible tool calling support to a bot instance.
@@ -2042,6 +2087,13 @@ class AgentBridge:
                     event_handler.handle_event({"type": "user_stored", "data": {"user_seq": user_seq}})
 
             def write_reply(messages: list):
+                if context is not None and context.get("flow_reply_suppressed"):
+                    # The model's own text was suppressed; store what the user
+                    # actually received (the tool steps plus the submitted-task
+                    # notice) so history stays honest and structurally valid.
+                    messages = _strip_suppressed_assistant_text(
+                        messages, context.get("flow_ack_text") or ""
+                    )
                 # Stamp every reply with its author, the owner's included. In a
                 # shared conversation a guest reconstructs "who said what" from
                 # this stamp; if the owner's turns went unstamped they would read
@@ -2091,10 +2143,14 @@ class AgentBridge:
                     cancel_event=cancel_event,
                     steer_inbox=steer_inbox,
                     # A scheduled task may legitimately have nothing to report
-                    # (e.g. "notify me only if the price drops"). Nobody is
-                    # waiting on this run, so an empty answer stays empty and
-                    # the scheduler sends no message at all.
-                    allow_empty_response=bool(context and context.get("is_scheduled_task")),
+                    # (e.g. "notify me only if the price drops"). A suppressed
+                    # flow turn also has nothing to say: the task reports on its
+                    # own, so an empty answer must stay empty instead of
+                    # triggering the generic "can't reply" fallback.
+                    allow_empty_response=bool(context and (
+                        context.get("is_scheduled_task")
+                        or context.get("flow_reply_suppressed")
+                    )),
                     on_executor=writer.bind if writer is not None else None,
                     show_output_limit_notice=show_output_limit_notice,
                 )
@@ -2171,7 +2227,11 @@ class AgentBridge:
             # changes take effect on the user's next message.
             self._schedule_mcp_hot_reload(agent)
 
-            if isinstance(response, str):
+            if context is not None and context.get("flow_reply_suppressed"):
+                # Flow task result/ack is sent by the system; drop the model's
+                # own final text so only one answer reaches the chat.
+                response = ""
+            elif isinstance(response, str):
                 response = self._strip_speaker_prefix(
                     response, self._roster_speaker_labels()
                 )

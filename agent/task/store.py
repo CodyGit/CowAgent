@@ -182,6 +182,9 @@ _ADDED_COLUMNS: tuple = (
     ("tasks", "flow_id", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "flow_version", "TEXT NOT NULL DEFAULT ''"),
     ("flow_runs", "attachments", "TEXT NOT NULL DEFAULT '[]'"),
+    # Submission time of a slow flow's "已提交…任务 #N" notice, 0 until sent.
+    # Keeps the notice idempotent.
+    ("tasks", "ack_sent_at", "REAL NOT NULL DEFAULT 0"),
 )
 
 # Indexes on added columns, created once the columns exist.
@@ -195,6 +198,7 @@ _TASK_FIELDS = (
     "origin", "session_id", "checkpoints", "notify_level", "pending_input",
     "pending_display", "result", "error", "error_kind", "run_count", "created_at", "updated_at",
     "started_at", "finished_at", "flow_id", "flow_version",
+    "ack_sent_at",
 )
 
 
@@ -491,6 +495,24 @@ class TaskStore:
             conn = self._connect()
             try:
                 cur = conn.execute(sql, params)
+                conn.commit()
+                return cur.rowcount > 0
+            finally:
+                conn.close()
+
+    def mark_task_ack(self, task_id: int) -> bool:
+        """Claim the submitted-task notice for ``task_id``. False if already
+        sent. Deliberately leaves ``updated_at`` alone so list ordering and
+        pagination cursors stay stable (same as mark_read)."""
+        now = time.time()
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    "UPDATE tasks SET ack_sent_at = ? "
+                    "WHERE id = ? AND ack_sent_at = 0",
+                    (now, int(task_id)),
+                )
                 conn.commit()
                 return cur.rowcount > 0
             finally:

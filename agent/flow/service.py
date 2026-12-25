@@ -115,6 +115,7 @@ def _flow_public(flow: fc.Flow) -> Dict[str, Any]:
         "version": flow.version,
         "params": params,
         "summary_fields": list(flow.summary_fields),
+        "submit_mode": flow.submit_mode,
     }
 
 
@@ -273,6 +274,7 @@ def run_flow(flow_name: str, raw_params: Any, agent=None, context=None) -> Dict[
 
         wake_runner()
         return {"ok": True, "action": "executed", "task": task,
+                "submit_ack": flow.submit_mode,
                 "message": f"已创建任务 #{task['id']}，正在执行"}
 
     # 普通用户需要审批：任务先等待，审批通过后再入队执行。

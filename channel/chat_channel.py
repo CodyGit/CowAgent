@@ -210,6 +210,17 @@ class ChatChannel(Channel):
 
                 # reply的发送步骤
                 self._send_reply(context, reply)
+            elif context.get("flow_reply_suppressed") and context.get("on_event") is not None:
+                # The flow task reports result/ack on its own. Streaming channels
+                # only need an empty closing reply to finish anything opened for
+                # this turn; non-streaming channels opened nothing and must not
+                # receive an empty message.
+                try:
+                    from bridge.reply import Reply, ReplyType
+
+                    self._send_reply(context, Reply(ReplyType.TEXT, ""))
+                except Exception:
+                    pass
 
     def _identity_for(self, context: Context) -> RuntimeIdentity:
         """Resolve who this message is for.

@@ -35,6 +35,24 @@ class AgentEventHandler:
     def handle_event(self, event):
         event_type = event.get("type")
         data = event.get("data", {})
+        if (self.context is not None and self.context.get("flow_reply_suppressed")
+                and event_type in ("message_update", "message_end", "agent_cancelled", "agent_end")):
+            # A submitted flow task replies on its own. Keep lifecycle events
+            # flowing (stream close, stats) but never surface the model's text.
+            self.current_content = ""
+            if event_type == "message_update":
+                event = {"type": event_type, "data": {**data, "delta": ""}}
+            elif event_type == "message_end":
+                event = {"type": event_type, "data": {**data, "content": ""}}
+            else:
+                # agent_cancelled / agent_end: mark it so channels such as web
+                # do not turn an intentionally silent turn into an empty-reply
+                # fallback notice.
+                event = {"type": event_type, "data": {
+                    **data, "final_response": "", "flow_suppressed": True}}
+            if self.original_callback:
+                self.original_callback(event)
+            return
 
         if event_type == "turn_start":
             self._handle_turn_start(data)
